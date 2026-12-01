@@ -1,150 +1,63 @@
 {
-  "schema_version": "1.0.0",
-  "verification_timestamp": "2026-12-01T12:52:00+05:30",
-  "environment": {
-    "os": "Windows-11-10.0.26300-SP0",
-    "architecture": "AMD64",
-    "python_version": "3.14.2",
-    "node_version": "v22.19.0",
-    "npm_version": "11.6.0",
-    "docker_version": "29.5.3",
-    "harbor_version": "0.25.0"
-  },
-  "autodev_guardian": {
-    "documented_test_count": 54,
-    "actual_backend_test_count": 91,
-    "backend_syntax_check": {
-      "command": "python -m py_compile backend/main.py backend/core/*.py backend/agents/*.py backend/api/*.py backend/gitlab/client.py",
-      "files_checked": 18,
-      "exit_code": 0,
-      "status": "passed"
-    },
-    "backend_offline_suite": {
-      "command": "python -m pytest backend/tests/test_offline.py -v --tb=short",
-      "execution_scope": "isolated_scratch_sqlite_db",
-      "total_discovered": 30,
-      "passed": 30,
-      "failed": 0,
-      "skipped": 0,
-      "errors": 0,
-      "duration_seconds": 17.71,
-      "warnings_count": 1232,
-      "status": "passed_with_warnings",
-      "notes": [
-        "faiss import triggers non-fatal Windows SEH exception 0xc0000008 under Python 3.14.2 during test_vector_db_store_and_search",
-        "1232 deprecation warnings (pytest_asyncio, python-jose datetime.utcnow())"
-      ]
-    },
-    "backend_api_suite_workspace_root": {
-      "command": "python -m pytest backend/tests/test_api.py -v --tb=short",
-      "total_discovered": 0,
-      "passed": 0,
-      "failed": 0,
-      "skipped": 0,
-      "errors": 1,
-      "duration_seconds": 3.38,
-      "status": "collection_error",
-      "blocker": "PermissionError: [Errno 13] Permission denied: 'C:\\\\Users\\\\Meenal Sinha\\\\.env' caused by load_dotenv(override=False) parent directory traversal in backend/main.py:16"
-    },
-    "backend_api_suite_isolated_with_env": {
-      "command": "python -m pytest tests/test_api.py -v --tb=short",
-      "execution_scope": "isolated scratch copy with .env copied from .env.example",
-      "total_discovered": 61,
-      "passed": 57,
-      "failed": 4,
-      "skipped": 0,
-      "errors": 0,
-      "duration_seconds": 42.12,
-      "warnings_count": 2632,
-      "status": "failed",
-      "failed_tests": [
-        {
-          "nodeid": "tests/test_api.py::test_real_pypi_fetch",
-          "reason": "assert None is not None (sandbox blocks outbound network to pypi.org)"
-        },
-        {
-          "nodeid": "tests/test_api.py::test_real_pytest_passes",
-          "reason": "assert 0 == 2 (pytest-json-report not installed; test_runner.py silently swallows pytest error and returns 0 passed)"
-        },
-        {
-          "nodeid": "tests/test_api.py::test_real_pytest_detects_failures",
-          "reason": "assert 0 >= 1 (pytest-json-report not installed; test_runner.py silently swallows pytest error and returns 0 failed)"
-        },
-        {
-          "nodeid": "tests/test_api.py::test_zzz_cleanup",
-          "reason": "PermissionError: [WinError 32] open SQLite WAL handle prevents os.remove on Windows"
-        }
-      ]
-    },
-    "frontend_tests": {
-      "command": "npm test",
-      "execution_scope": "isolated scratch copy after npm install --legacy-peer-deps",
-      "total_discovered": 0,
-      "passed": 0,
-      "failed": 0,
-      "skipped": 0,
-      "errors": 0,
-      "exit_code": 0,
-      "status": "stubbed_no_tests",
-      "output": "echo \"Tests skipped in Vite build\" && exit 0"
-    },
-    "frontend_build": {
-      "command": "npm run build",
-      "execution_scope": "isolated scratch copy after npm install --legacy-peer-deps",
-      "exit_code": 0,
-      "duration_seconds": 5.30,
-      "modules_transformed": 639,
-      "status": "passed_with_warnings",
-      "warnings": [
-        "Main JS bundle build/assets/main-IbltYl5T.js is 624.58 kB (> 500 kB Vite threshold)"
-      ]
-    }
-  },
-  "target_repository_baseline": {
-    "repository": "pallets/click",
-    "release_tag": "8.5.1",
-    "commit_sha": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
-    "command": "python -m pytest -v --tb=short --junitxml=..\\click_851_junit.xml",
-    "environment": "isolated venv (Python 3.14.2, pytest 9.2.0, click editable install)",
-    "total_collected": 33459,
-    "deselected_stress": 31000,
-    "selected": 2459,
-    "passed": 2350,
+  "repository": "pallets/click",
+  "git_ref": "8.5.1",
+  "commit_sha": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "tag_object_sha": "57292a92a56908efe3fd1e5bfaaea4a658181aa8",
+  "package_version": "8.5.1",
+  "status": "passed",
+  "install_cmd": "pip install -e .",
+  "test_cmd": "pytest",
+  "counts": {
+    "total_collected": 2459,
+    "passed": 2434,
     "failed": 0,
-    "skipped": 108,
+    "skipped": 24,
     "xfailed": 1,
     "errors": 0,
-    "duration_seconds": 13.56,
-    "exit_code": 0,
-    "status": "passed",
-    "notes": [
-      "31000 stress tests deselected by pyproject.toml addopts = \"-m 'not stress'\"",
-      "All 108 skips are expected Windows-platform skips (POSIX sed/cat/head/fd-capture/pipe-pager tests)",
-      "1 expected xfail: tests/test_chain.py::test_group_chaining"
-    ]
+    "deselected": 31000
   },
-  "harbor_minimal_experiment": {
-    "harbor_version": "0.25.0",
-    "lint": {
-      "command": "harbor lint <task_dir> --json",
-      "exit_code": 0,
-      "findings": []
+  "duration_sec": 25.042,
+  "failure_classification": null,
+  "failure_details": null,
+  "collected_nodeid_count": 1904,
+  "execution_run_id": "dac5f932-bd1d-45e1-84d6-87e9b26fb68c",
+  "artifacts": {
+    "nodeids_artifact_id": "1299378d-1561-4be2-965e-a6a739b81e18",
+    "report_artifact_id": null
+  },
+  "environment": {
+    "image_id": "sha256:7b13cab8e607a144147aef2dc8aba05fda890ae2e77702410ac3fad281bf9611",
+    "container_id": "e9bdb4721ba7",
+    "env_keys": [
+      "HOME",
+      "LANG",
+      "LC_ALL",
+      "PATH",
+      "PIP_DISABLE_PIP_VERSION_CHECK",
+      "PIP_NO_CACHE_DIR",
+      "PYTHONDONTWRITEBYTECODE",
+      "PYTHONUNBUFFERED",
+      "PYTHONUSERBASE"
+    ],
+    "security_profile": {
+      "user": "10001:10001",
+      "network_mode": "none",
+      "readonly_rootfs": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "nano_cpus": 2000000000,
+      "memory_bytes": 1073741824,
+      "memory_swap_bytes": 1073741824,
+      "pids_limit": 128,
+      "tmpfs": {
+        "/tmp": "rw,nosuid,nodev,size=128m"
+      }
     },
-    "nop_validation": {
-      "command": "harbor run -p <task_dir> -a nop -k 1 -o <out_dir> --no-delete -y",
-      "exit_code": 0,
-      "trials": 1,
-      "exceptions": 0,
-      "reward": 0.0,
-      "duration_seconds": 14.0
-    },
-    "oracle_validation": {
-      "command": "harbor run -p <task_dir> -a oracle -k 1 -o <out_dir> --no-delete -y",
-      "exit_code": 0,
-      "trials": 1,
-      "exceptions": 0,
-      "reward": 1.0,
-      "duration_seconds": 15.0
-    }
-  }
+    "log_artifact_id": "0a95e421-9af9-4065-a632-4bf1685dca2a"
+  },
+  "generated_at": "2026-12-01T12:18:35.734593+00:00"
 }

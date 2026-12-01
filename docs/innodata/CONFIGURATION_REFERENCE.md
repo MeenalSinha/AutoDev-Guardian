@@ -79,7 +79,50 @@ This document describes all centralized configuration settings validated by `bac
 | `REPO_ALLOWLIST_PATH` (`RTF_REPO_CONFIG_PATH`) | Path to `repositories.yaml` | Optional | `Path` | `<repo_root>/config/repositories.yaml` | Must exist and match official allowlist slugs (`pallets/click`, `colinhacks/zod`, `open-source-parsers/jsoncpp`). | No |
 | `DEFAULT_REPO_SLUG` (`RTF_DEFAULT_REPO_SLUG`) | Initial repository selection | Optional | `str` | `pallets/click` | Validated against allowlist. | No |
 | `MAX_REPO_SIZE_MB` (`RTF_MAX_REPO_SIZE_MB`) | Max cloned repo size (MiB) | Optional | `int` | `500` | `10 <= val <= 10240`. | No |
-| `ALLOWED_GIT_OPERATIONS` (`RTF_ALLOWED_GIT_OPERATIONS`) | Permitted Git subcommands | Optional | `list[str]` | `clone,fetch,checkout,rev-parse,status,diff,apply,show` | CSV or list. | No |
+| `ALLOWED_GIT_OPERATIONS` (`RTF_ALLOWED_GIT_OPERATIONS`) | Permitted Git subcommands | Optional | `list[str]` | `clone,fetch,checkout,rev-parse,status,diff,apply,show,remote,fsck,tag,ls-files,submodule,archive,log,bundle` | CSV or list. | No |
+
+### Redis, Celery & Durable Worker Orchestration (Phase 4)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `REDIS_URL` (`RTF_REDIS_URL`) | Redis broker & cancellation URL | **Required in `production`** | `SecretStr` | `redis://localhost:6379/0` (dev/test) | Fails closed (`503`) if unreachable during job dispatch. | **Yes** |
+| `CELERY_BROKER_URL` (`RTF_CELERY_BROKER_URL`) | Explicit Celery broker URL override | Optional | `SecretStr \| None` | Falls back to `REDIS_URL` | Redacted in logs/health output. | **Yes** |
+| `CELERY_RESULT_BACKEND` (`RTF_CELERY_RESULT_BACKEND`) | Explicit Celery result backend | Optional | `SecretStr \| None` | Falls back to broker URL | Redacted in logs/health output. | **Yes** |
+| `CELERY_DEFAULT_QUEUE` (`RTF_CELERY_DEFAULT_QUEUE`) | Primary Celery queue name | Optional | `str` | `repotask_jobs` | Non-empty queue identifier. | No |
+| `CELERY_STAGE_QUEUE` (`RTF_CELERY_STAGE_QUEUE`) | Stage execution queue name | Optional | `str` | `repotask_stages` | Non-empty queue identifier. | No |
+| `CELERY_WORKER_CONCURRENCY` (`RTF_CELERY_WORKER_CONCURRENCY`) | Worker concurrency limit | Optional | `int` | `2` | `1 <= val <= 64`. | No |
+| `CELERY_PREFETCH_MULTIPLIER` (`RTF_CELERY_PREFETCH_MULTIPLIER`) | Late-ack prefetch multiplier | Optional | `int` | `1` | Keeps one claimed task per worker slot. | No |
+| `CELERY_TASK_SOFT_TIME_LIMIT_SEC` | Soft task timeout (sec) | Optional | `int` | `1800` | Must be `<= CELERY_TASK_TIME_LIMIT_SEC`. | No |
+| `CELERY_TASK_TIME_LIMIT_SEC` | Hard task kill timeout (sec) | Optional | `int` | `2100` | Hard Celery limit. | No |
+| `JOB_LEASE_DURATION_SEC` | Worker lease validity (sec) | Optional | `int` | `300` | `10 <= val <= 7200`. | No |
+| `STAGE_DEFAULT_TIMEOUT_SEC` | Default DAG stage timeout | Optional | `int` | `600` | `10 <= val <= 7200`. | No |
+| `OUTBOX_MAX_PUBLISH_ATTEMPTS` | Outbox dispatch retry cap | Optional | `int` | `5` | `1 <= val <= 50`; dead-letters thereafter. | No |
+| `REDIS_CANCEL_TTL_SEC` | Redis cancel signal TTL (sec) | Optional | `int` | `86400` | PG `cancel_requested` stays permanent. | No |
+| `LEGACY_ORCHESTRATOR_USE_CELERY` | Route legacy 7-stage tasks to Celery | Optional | `bool` | `false` | Daemon thread fallback blocked in `production`. | No |
+
+### Git Acquisition & Baseline Runner (Phase 5)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `REPO_STORAGE_ROOT` (`RTF_REPO_STORAGE_ROOT`) | Verified Git clone storage root | Optional | `Path` | `<DATA_ROOT>/repos` | Canonicalized via `PathManager`. | No |
+| `GIT_EXECUTABLE` (`RTF_GIT_EXECUTABLE`) | Git CLI binary name/path | Optional | `str` | `git` | Executed with `shell=False` and arg lists. | No |
+| `GIT_COMMAND_TIMEOUT_SEC` | Git subprocess timeout (sec) | Optional | `int` | `120` | `5 <= val <= 600`. | No |
+| `GIT_MAX_RETRIES` | Transient clone retry count | Optional | `int` | `2` | `0 <= val <= 5`. | No |
+| `BASELINE_TIMEOUT_SEC` | Baseline container timeout (sec) | Optional | `int` | `600` | `30 <= val <= 3600`. | No |
+| `ALLOW_PRERELEASE_BASELINE` | Permit RC/dev baseline tags | Optional | `bool` | `false` | Strictly `false` by default. | No |
+
+### Isolated Docker Execution Runner (Phase 6)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `DOCKER_HOST` (`RTF_DOCKER_ENDPOINT`) | Docker Engine socket/URI | Optional | `str \| None` | `None` (SDK `from_env`) | Fails closed if daemon unreachable. | No |
+| `RUNNER_CLICK_IMAGE` | Python Click isolated runner image | Optional | `str` | `repotask-forge/python-click-runner:3.12` | Must match approved allowlist. | No |
+| `RUNNER_DEFAULT_PYTHON_IMAGE` | Fallback allowed Python image | Optional | `str` | `python:3.12-slim` | Approved image allowlist entry. | No |
+| `RUNNER_UID` / `RUNNER_GID` | Container non-root UID/GID | Optional | `int` | `10001` / `10001` | Must never be `0` (root). | No |
+| `RUNNER_CPU_LIMIT` | CPU quota per container | Optional | `float` | `2.0` | Enforced via `nano_cpus`. | No |
+| `RUNNER_MEMORY_LIMIT` | Memory + swap hard cap | Optional | `str` | `1g` | Enforced via `mem_limit` & `memswap_limit`. | No |
+| `RUNNER_PIDS_LIMIT` | Max processes per container | Optional | `int` | `128` | Prevents fork bombs. | No |
+| `RUNNER_NETWORK_MODE` | Container network mode | Fixed | `none` | `none` | Must remain `none`. | No |
+| `RUNNER_READONLY_ROOTFS` | Mount container rootfs read-only | Optional | `bool` | `true` | Writable scratch restricted to `/tmp` & `/workspace`. | No |
+| `RUNNER_TMPFS_SIZE` | Size cap on `/tmp` tmpfs | Optional | `str` | `128m` | Prevents tmpfs memory exhaustion. | No |
+| `RUNNER_MAX_OUTPUT_BYTES` | Captured stdout/stderr cap | Optional | `int` | `2097152` (2 MiB) | Truncates oversized logs safely. | No |
 
 ### Observability
 | Variable | Description | Required | Type | Default | Validation / Behavior | Secret |

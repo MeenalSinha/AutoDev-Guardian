@@ -29,9 +29,30 @@ UUIDStrType = Uuid(as_uuid=False)
 
 USER_ROLES = ("admin", "operator", "viewer")
 PROJECT_STATUSES = ("active", "archived")
-BASELINE_STATUSES = ("passed", "failed", "errored")
+BASELINE_STATUSES = ("passed", "failed", "errored", "blocked")
 JOB_STATUSES = ("queued", "running", "completed", "failed", "cancelled", "interrupted")
 STAGE_STATUSES = ("pending", "running", "completed", "failed", "skipped", "cancelled")
+JOB_OUTBOX_STATUSES = ("pending", "published", "failed")
+FAILURE_CLASSIFICATIONS = (
+    "SUCCESS",
+    "FAILED",
+    "CANCELLED",
+    "INTERRUPTED",
+    "TIMED_OUT",
+    "RETRYING",
+    "BLOCKED",
+    "INFRASTRUCTURE_ERROR",
+)
+EXECUTION_RUN_STATUSES = (
+    "running",
+    "succeeded",
+    "failed",
+    "timed_out",
+    "cancelled",
+    "blocked",
+    "infrastructure_error",
+)
+CLEANUP_STATUSES = ("pending", "cleaned", "orphan_cleaned", "cleanup_failed")
 CANDIDATE_TASK_TYPES = ("feature", "behavior_change")
 NOVELTY_STATUSES = ("pending", "novel", "duplicate", "rejected_bugfix")
 VALIDATION_MODES = ("nop", "oracle", "mutation")

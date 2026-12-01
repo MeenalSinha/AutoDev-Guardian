@@ -5,7 +5,7 @@ from FastAPI endpoint handlers and services.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -14,16 +14,22 @@ from sqlalchemy.orm import Session
 from core.models import (
     AUDIT_OUTCOMES,
     BASELINE_STATUSES,
+    CLEANUP_STATUSES,
+    EXECUTION_RUN_STATUSES,
+    JOB_OUTBOX_STATUSES,
     JOB_STATUSES,
     STAGE_STATUSES,
     USER_ROLES,
     Artifact,
     AuditLog,
     BaselineVerification,
+    ExecutionRun,
     FeatureCandidate,
     FeatureSpecification,
     GenerationJob,
     HarborTask,
+    JobLog,
+    JobOutbox,
     PipelineStage,
     Project,
     QualityReport,
@@ -35,18 +41,31 @@ from core.models import (
     ValidationRun,
     utcnow,
 )
+from core.redaction import redact_mapping, redact_string
 
 
 class InvalidStateTransitionError(ValueError):
     """Raised when a job or stage attempts an illegal status transition."""
 
 
+class StaleExecutionLeaseError(RuntimeError):
+    """Raised when a worker attempts to mutate a job/stage whose lease was superseded."""
+
+
+class StageAlreadyClaimedError(RuntimeError):
+    """Raised when another active worker currently holds a valid lease on a stage."""
+
+
+class DependencyNotSatisfiedError(RuntimeError):
+    """Raised when attempting to execute a stage before its DAG dependencies complete."""
+
+
 _JOB_TRANSITIONS: dict[str, frozenset[str]] = {
     "queued": frozenset({"running", "cancelled", "failed"}),
     "running": frozenset({"completed", "failed", "cancelled", "interrupted"}),
-    "interrupted": frozenset({"running", "cancelled", "failed"}),
+    "interrupted": frozenset({"queued", "running", "cancelled", "failed"}),
     "completed": frozenset(),
-    "failed": frozenset(),
+    "failed": frozenset({"queued", "running"}),
     "cancelled": frozenset(),
 }
 
@@ -218,6 +237,11 @@ class SnapshotRepository:
         is_clean: bool = True,
         repo_size_bytes: int = 0,
         mirror_artifact_id: Optional[str] = None,
+        tag_object_sha: Optional[str] = None,
+        commit_timestamp: Optional[datetime] = None,
+        package_version: Optional[str] = None,
+        license_spdx: Optional[str] = None,
+        verification_json: Optional[dict[str, Any]] = None,
     ) -> RepositorySnapshot:
         if len(commit_sha) != 40:
             raise ValueError("commit_sha must be a full 40-character SHA.")
@@ -228,6 +252,11 @@ class SnapshotRepository:
             is_clean=is_clean,
             repo_size_bytes=repo_size_bytes,
             mirror_artifact_id=mirror_artifact_id,
+            tag_object_sha=tag_object_sha,
+            commit_timestamp=commit_timestamp,
+            package_version=package_version,
+            license_spdx=license_spdx,
+            verification_json=verification_json or {},
         )
         db.add(snap)
         db.flush()
@@ -236,6 +265,17 @@ class SnapshotRepository:
     @staticmethod
     def get(db: Session, snapshot_id: str) -> Optional[RepositorySnapshot]:
         return db.get(RepositorySnapshot, snapshot_id)
+
+    @staticmethod
+    def get_by_repo_and_sha(
+        db: Session, repository_id: str, commit_sha: str
+    ) -> Optional[RepositorySnapshot]:
+        return db.scalar(
+            select(RepositorySnapshot).where(
+                RepositorySnapshot.repository_id == repository_id,
+                RepositorySnapshot.commit_sha == commit_sha,
+            )
+        )
 
 
 class BaselineRepository:
@@ -252,8 +292,12 @@ class BaselineRepository:
         failed: int = 0,
         skipped: int = 0,
         xfailed: int = 0,
+        deselected: int = 0,
         duration_sec: float = 0.0,
         nodeids_artifact_id: Optional[str] = None,
+        report_artifact_id: Optional[str] = None,
+        failure_classification: Optional[str] = None,
+        failure_details: Optional[str] = None,
         environment_json: Optional[dict[str, Any]] = None,
     ) -> BaselineVerification:
         if status not in BASELINE_STATUSES:
@@ -268,13 +312,27 @@ class BaselineRepository:
             failed=failed,
             skipped=skipped,
             xfailed=xfailed,
+            deselected=deselected,
             duration_sec=duration_sec,
             nodeids_artifact_id=nodeids_artifact_id,
+            report_artifact_id=report_artifact_id,
+            failure_classification=failure_classification,
+            failure_details=failure_details,
             environment_json=environment_json or {},
         )
         db.add(row)
         db.flush()
         return row
+
+    @staticmethod
+    def list_for_snapshot(db: Session, snapshot_id: str) -> list[BaselineVerification]:
+        return list(
+            db.scalars(
+                select(BaselineVerification)
+                .where(BaselineVerification.snapshot_id == snapshot_id)
+                .order_by(BaselineVerification.verified_at.desc())
+            ).all()
+        )
 
 
 class JobRepository:
@@ -287,6 +345,7 @@ class JobRepository:
         snapshot_id: Optional[str] = None,
         config_snapshot_json: Optional[dict[str, Any]] = None,
         stage_names: Optional[list[str]] = None,
+        stage_max_retries: Optional[dict[str, int]] = None,
     ) -> GenerationJob:
         job = GenerationJob(
             project_id=project_id,
@@ -298,6 +357,7 @@ class JobRepository:
         db.add(job)
         db.flush()
 
+        retries_map = stage_max_retries or {}
         for order, name in enumerate(stage_names or [], start=1):
             db.add(
                 PipelineStage(
@@ -305,14 +365,72 @@ class JobRepository:
                     stage_name=name,
                     stage_order=order,
                     status="pending",
+                    max_retries=retries_map.get(name, 2),
                 )
             )
         db.flush()
         return job
 
     @staticmethod
+    def create_with_outbox(
+        db: Session,
+        *,
+        project_id: str,
+        owner_id: str,
+        snapshot_id: Optional[str] = None,
+        config_snapshot_json: Optional[dict[str, Any]] = None,
+        stage_names: list[str],
+        stage_max_retries: Optional[dict[str, int]] = None,
+        task_name: str,
+        queue_name: str,
+    ) -> tuple[GenerationJob, JobOutbox]:
+        """Atomically create GenerationJob, all PipelineStage rows, and initial JobOutbox."""
+        job = JobRepository.create(
+            db,
+            project_id=project_id,
+            owner_id=owner_id,
+            snapshot_id=snapshot_id,
+            config_snapshot_json=config_snapshot_json,
+            stage_names=stage_names,
+            stage_max_retries=stage_max_retries,
+        )
+        outbox = JobOutbox(
+            job_id=job.id,
+            task_name=task_name,
+            queue_name=queue_name,
+            idempotency_key=f"job:{job.id}:dispatch:1",
+            payload_json={"job_id": str(job.id), "project_id": str(project_id)},
+            status="pending",
+            attempts=0,
+            next_attempt_at=utcnow(),
+        )
+        db.add(outbox)
+        db.flush()
+        return job, outbox
+
+    @staticmethod
     def get(db: Session, job_id: str) -> Optional[GenerationJob]:
         return db.get(GenerationJob, job_id)
+
+    @staticmethod
+    def list_stages(db: Session, job_id: str) -> list[PipelineStage]:
+        return list(
+            db.scalars(
+                select(PipelineStage)
+                .where(PipelineStage.job_id == job_id)
+                .order_by(PipelineStage.stage_order.asc())
+            ).all()
+        )
+
+    @staticmethod
+    def get_stage(
+        db: Session, job_id: str, stage_name: str
+    ) -> Optional[PipelineStage]:
+        return db.scalar(
+            select(PipelineStage).where(
+                PipelineStage.job_id == job_id, PipelineStage.stage_name == stage_name
+            )
+        )
 
     @staticmethod
     def get_owned(db: Session, job_id: str, owner_id: str) -> Optional[GenerationJob]:
@@ -329,6 +447,275 @@ class JobRepository:
                 select(GenerationJob)
                 .where(GenerationJob.owner_id == owner_id)
                 .order_by(GenerationJob.created_at.desc())
+            ).all()
+        )
+
+    @staticmethod
+    def claim_job_execution(
+        db: Session,
+        job_id: str,
+        *,
+        worker_id: str,
+        lease_token: str,
+        lease_duration_sec: int,
+    ) -> GenerationJob:
+        """Atomically claim or renew a GenerationJob execution lease with row locking."""
+        job = db.scalar(
+            select(GenerationJob).where(GenerationJob.id == job_id).with_for_update()
+        )
+        if not job:
+            raise LookupError(f"GenerationJob '{job_id}' not found.")
+        if job.status in ("completed", "failed", "cancelled"):
+            raise InvalidStateTransitionError(
+                f"GenerationJob '{job_id}' is already terminal ({job.status})."
+            )
+        now = utcnow()
+        if job.cancel_requested:
+            raise InvalidStateTransitionError(
+                f"GenerationJob '{job_id}' has pending cancellation request."
+            )
+        if job.status == "running" and job.lease_expires_at is not None:
+            exp = job.lease_expires_at
+            if exp.tzinfo is None:
+                from datetime import timezone as _tz
+                exp = exp.replace(tzinfo=_tz.utc)
+            if exp > now and job.worker_id and job.worker_id != worker_id and job.lease_token != lease_token:
+                raise StageAlreadyClaimedError(
+                    f"GenerationJob '{job_id}' holds active lease by worker '{job.worker_id}'."
+                )
+
+        job.status = "running"
+        if job.started_at is None:
+            job.started_at = now
+        job.worker_id = worker_id
+        job.lease_token = lease_token
+        job.lease_expires_at = now + timedelta(seconds=lease_duration_sec)
+        db.flush()
+        return job
+
+    @staticmethod
+    def renew_job_lease(
+        db: Session,
+        job_id: str,
+        *,
+        lease_token: str,
+        lease_duration_sec: int,
+    ) -> GenerationJob:
+        job = db.scalar(
+            select(GenerationJob).where(GenerationJob.id == job_id).with_for_update()
+        )
+        if not job:
+            raise LookupError(f"GenerationJob '{job_id}' not found.")
+        if job.lease_token != lease_token:
+            raise StaleExecutionLeaseError(
+                f"Stale lease token on GenerationJob '{job_id}'."
+            )
+        job.lease_expires_at = utcnow() + timedelta(seconds=lease_duration_sec)
+        db.flush()
+        return job
+
+    @staticmethod
+    def claim_stage_execution(
+        db: Session,
+        job_id: str,
+        stage_name: str,
+        *,
+        worker_id: str,
+        lease_token: str,
+        lease_duration_sec: int,
+        dependencies: tuple[str, ...] = (),
+    ) -> PipelineStage:
+        """Atomically claim a pending/retryable stage after verifying DAG dependencies."""
+        stages = {
+            s.stage_name: s
+            for s in db.scalars(
+                select(PipelineStage)
+                .where(PipelineStage.job_id == job_id)
+                .with_for_update()
+            ).all()
+        }
+        stage = stages.get(stage_name)
+        if not stage:
+            raise LookupError(f"PipelineStage '{stage_name}' for job '{job_id}' not found.")
+        if stage.status == "completed":
+            raise InvalidStateTransitionError(
+                f"PipelineStage '{stage_name}' is already completed."
+            )
+        if stage.status in ("skipped", "cancelled"):
+            raise InvalidStateTransitionError(
+                f"PipelineStage '{stage_name}' is terminal ({stage.status})."
+            )
+        for dep in dependencies:
+            dep_stage = stages.get(dep)
+            if not dep_stage or dep_stage.status not in ("completed", "skipped"):
+                raise DependencyNotSatisfiedError(
+                    f"Dependency '{dep}' for stage '{stage_name}' is '{dep_stage.status if dep_stage else 'missing'}'."
+                )
+
+        now = utcnow()
+        if stage.status == "running" and stage.lease_expires_at is not None:
+            exp = stage.lease_expires_at
+            if exp.tzinfo is None:
+                from datetime import timezone as _tz
+                exp = exp.replace(tzinfo=_tz.utc)
+            if exp > now:
+                raise StageAlreadyClaimedError(
+                    f"PipelineStage '{stage_name}' is actively leased by '{stage.worker_id}'."
+                )
+
+        stage.status = "running"
+        stage.attempt_count += 1
+        stage.worker_id = worker_id
+        stage.lease_token = lease_token
+        stage.lease_expires_at = now + timedelta(seconds=lease_duration_sec)
+        stage.started_at = now
+        stage.error_message = None
+        stage.failure_classification = None
+        db.flush()
+        return stage
+
+    @staticmethod
+    def complete_stage(
+        db: Session,
+        job_id: str,
+        stage_name: str,
+        *,
+        lease_token: str,
+        metrics_json: Optional[dict[str, Any]] = None,
+        output_artifact_id: Optional[str] = None,
+    ) -> PipelineStage:
+        stage = db.scalar(
+            select(PipelineStage)
+            .where(PipelineStage.job_id == job_id, PipelineStage.stage_name == stage_name)
+            .with_for_update()
+        )
+        if not stage:
+            raise LookupError(f"PipelineStage '{stage_name}' not found.")
+        if stage.lease_token != lease_token:
+            raise StaleExecutionLeaseError(
+                f"Stale worker attempted to complete stage '{stage_name}'."
+            )
+        if stage.status != "running":
+            raise InvalidStateTransitionError(
+                f"Cannot complete stage '{stage_name}' from status '{stage.status}'."
+            )
+        stage.status = "completed"
+        stage.failure_classification = "SUCCESS"
+        stage.finished_at = utcnow()
+        stage.lease_expires_at = None
+        if metrics_json is not None:
+            stage.metrics_json = metrics_json
+        if output_artifact_id is not None:
+            stage.output_artifact_id = output_artifact_id
+        db.flush()
+        return stage
+
+    @staticmethod
+    def fail_stage(
+        db: Session,
+        job_id: str,
+        stage_name: str,
+        *,
+        lease_token: str,
+        error_message: str,
+        failure_classification: str = "FAILED",
+        metrics_json: Optional[dict[str, Any]] = None,
+        final_status: str = "failed",
+    ) -> PipelineStage:
+        if final_status not in ("failed", "cancelled"):
+            raise ValueError(f"Invalid failure status '{final_status}'.")
+        stage = db.scalar(
+            select(PipelineStage)
+            .where(PipelineStage.job_id == job_id, PipelineStage.stage_name == stage_name)
+            .with_for_update()
+        )
+        if not stage:
+            raise LookupError(f"PipelineStage '{stage_name}' not found.")
+        if stage.lease_token != lease_token:
+            raise StaleExecutionLeaseError(
+                f"Stale worker attempted to fail stage '{stage_name}'."
+            )
+        stage.status = final_status
+        stage.error_message = redact_string(error_message)
+        stage.failure_classification = failure_classification
+        stage.finished_at = utcnow()
+        stage.lease_expires_at = None
+        if metrics_json is not None:
+            stage.metrics_json = metrics_json
+        db.flush()
+        return stage
+
+    @staticmethod
+    def request_cancel(
+        db: Session, job_id: str, *, reason: Optional[str] = None
+    ) -> GenerationJob:
+        job = db.scalar(
+            select(GenerationJob).where(GenerationJob.id == job_id).with_for_update()
+        )
+        if not job:
+            raise LookupError(f"GenerationJob '{job_id}' not found.")
+        job.cancel_requested = True
+        if reason:
+            job.cancel_reason = redact_string(reason)
+        if job.status in ("queued", "interrupted"):
+            JobRepository._cancel_job_and_pending_stages(db, job, reason=reason)
+        db.flush()
+        return job
+
+    @staticmethod
+    def _cancel_job_and_pending_stages(
+        db: Session, job: GenerationJob, *, reason: Optional[str] = None
+    ) -> None:
+        now = utcnow()
+        job.status = "cancelled"
+        job.finished_at = now
+        job.lease_expires_at = None
+        if reason:
+            job.cancel_reason = redact_string(reason)
+        stages = db.scalars(
+            select(PipelineStage)
+            .where(PipelineStage.job_id == job.id)
+            .with_for_update()
+        ).all()
+        for stage in stages:
+            if stage.status in ("pending", "running", "failed"):
+                stage.status = "cancelled"
+                stage.failure_classification = "CANCELLED"
+                stage.finished_at = now
+                stage.lease_expires_at = None
+
+    @staticmethod
+    def mark_job_cancelled(
+        db: Session, job_id: str, *, reason: Optional[str] = None
+    ) -> GenerationJob:
+        job = db.scalar(
+            select(GenerationJob).where(GenerationJob.id == job_id).with_for_update()
+        )
+        if not job:
+            raise LookupError(f"GenerationJob '{job_id}' not found.")
+        if job.status == "cancelled":
+            return job
+        if job.status not in ("queued", "running", "interrupted"):
+            raise InvalidStateTransitionError(
+                f"Cannot cancel job '{job_id}' in status '{job.status}'."
+            )
+        job.cancel_requested = True
+        JobRepository._cancel_job_and_pending_stages(db, job, reason=reason)
+        db.flush()
+        return job
+
+    @staticmethod
+    def list_stale_running_jobs(
+        db: Session, *, now: Optional[datetime] = None
+    ) -> list[GenerationJob]:
+        cutoff = now or utcnow()
+        return list(
+            db.scalars(
+                select(GenerationJob).where(
+                    GenerationJob.status == "running",
+                    GenerationJob.lease_expires_at.is_not(None),
+                    GenerationJob.lease_expires_at < cutoff,
+                )
             ).all()
         )
 
@@ -353,8 +740,9 @@ class JobRepository:
             job.started_at = now
         if new_status in ("completed", "failed", "cancelled", "interrupted"):
             job.finished_at = now
+            job.lease_expires_at = None
         if error_message is not None:
-            job.error_message = error_message
+            job.error_message = redact_string(error_message)
         db.flush()
         return job
 
@@ -389,8 +777,9 @@ class JobRepository:
             stage.started_at = now
         if new_status in ("completed", "failed", "skipped", "cancelled"):
             stage.finished_at = now
+            stage.lease_expires_at = None
         if error_message is not None:
-            stage.error_message = error_message
+            stage.error_message = redact_string(error_message)
         if metrics_json is not None:
             stage.metrics_json = metrics_json
         if output_artifact_id is not None:
@@ -680,3 +1069,206 @@ class AuditLogRepository:
                 select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)
             ).all()
         )
+
+
+class OutboxRepository:
+    @staticmethod
+    def enqueue_message(
+        db: Session,
+        *,
+        job_id: str,
+        task_name: str,
+        queue_name: str,
+        idempotency_key: str,
+        payload_json: dict[str, Any],
+    ) -> JobOutbox:
+        existing = db.scalar(
+            select(JobOutbox).where(JobOutbox.idempotency_key == idempotency_key)
+        )
+        if existing is not None:
+            return existing
+        row = JobOutbox(
+            job_id=job_id,
+            task_name=task_name,
+            queue_name=queue_name,
+            idempotency_key=idempotency_key,
+            payload_json=payload_json,
+            status="pending",
+            attempts=0,
+            next_attempt_at=utcnow(),
+        )
+        db.add(row)
+        db.flush()
+        return row
+
+    @staticmethod
+    def list_due_pending(db: Session, *, limit: int = 50) -> list[JobOutbox]:
+        now = utcnow()
+        return list(
+            db.scalars(
+                select(JobOutbox)
+                .where(
+                    JobOutbox.status == "pending",
+                    JobOutbox.next_attempt_at <= now,
+                )
+                .order_by(JobOutbox.created_at.asc())
+                .limit(limit)
+            ).all()
+        )
+
+    @staticmethod
+    def mark_published(
+        db: Session, outbox_id: str, *, celery_task_id: str
+    ) -> Optional[JobOutbox]:
+        row = db.scalar(
+            select(JobOutbox).where(JobOutbox.id == outbox_id).with_for_update()
+        )
+        if not row:
+            return None
+        row.status = "published"
+        row.attempts += 1
+        row.celery_task_id = celery_task_id
+        row.published_at = utcnow()
+        row.last_error = None
+        db.flush()
+        return row
+
+    @staticmethod
+    def record_failure(
+        db: Session,
+        outbox_id: str,
+        *,
+        error: str,
+        max_attempts: int = 5,
+        backoff_sec: int = 5,
+    ) -> Optional[JobOutbox]:
+        row = db.scalar(
+            select(JobOutbox).where(JobOutbox.id == outbox_id).with_for_update()
+        )
+        if not row:
+            return None
+        row.attempts += 1
+        row.last_error = redact_string(error)
+        if row.attempts >= max_attempts:
+            row.status = "failed"
+        else:
+            row.next_attempt_at = utcnow() + timedelta(
+                seconds=backoff_sec * row.attempts
+            )
+        db.flush()
+        return row
+
+
+class JobLogRepository:
+    @staticmethod
+    def append(
+        db: Session,
+        *,
+        job_id: str,
+        message: str,
+        stage_name: Optional[str] = None,
+        level: str = "INFO",
+        source: str = "coordinator",
+        details_json: Optional[dict[str, Any]] = None,
+    ) -> JobLog:
+        row = JobLog(
+            job_id=job_id,
+            stage_name=stage_name,
+            level=level.upper(),
+            source=source,
+            message=redact_string(message),
+            details_json=redact_mapping(details_json or {}),
+        )
+        db.add(row)
+        db.flush()
+        return row
+
+    @staticmethod
+    def list_for_job(
+        db: Session, job_id: str, *, since_id: int = 0, limit: int = 200
+    ) -> list[JobLog]:
+        return list(
+            db.scalars(
+                select(JobLog)
+                .where(JobLog.job_id == job_id, JobLog.id > since_id)
+                .order_by(JobLog.id.asc())
+                .limit(limit)
+            ).all()
+        )
+
+
+class ExecutionRunRepository:
+    @staticmethod
+    def create(
+        db: Session,
+        *,
+        image_ref: str,
+        profile_name: str,
+        command_json: list[str],
+        job_id: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        owner_id: Optional[str] = None,
+        resource_profile_json: Optional[dict[str, Any]] = None,
+        environment_metadata_json: Optional[dict[str, Any]] = None,
+    ) -> ExecutionRun:
+        row = ExecutionRun(
+            job_id=job_id,
+            snapshot_id=snapshot_id,
+            owner_id=owner_id,
+            image_ref=image_ref,
+            profile_name=profile_name,
+            command_json=command_json,
+            status="running",
+            cleanup_status="pending",
+            resource_profile_json=resource_profile_json or {},
+            environment_metadata_json=environment_metadata_json or {},
+            started_at=utcnow(),
+        )
+        db.add(row)
+        db.flush()
+        return row
+
+    @staticmethod
+    def update_result(
+        db: Session,
+        run_id: str,
+        *,
+        status: str,
+        container_id: Optional[str] = None,
+        exit_code: Optional[int] = None,
+        timed_out: bool = False,
+        failure_classification: Optional[str] = None,
+        cleanup_status: str = "cleaned",
+        resource_profile_json: Optional[dict[str, Any]] = None,
+        environment_metadata_json: Optional[dict[str, Any]] = None,
+        stdout_artifact_id: Optional[str] = None,
+        stderr_artifact_id: Optional[str] = None,
+        duration_sec: float = 0.0,
+    ) -> Optional[ExecutionRun]:
+        if status not in EXECUTION_RUN_STATUSES:
+            raise ValueError(f"Invalid ExecutionRun status '{status}'.")
+        if cleanup_status not in CLEANUP_STATUSES:
+            raise ValueError(f"Invalid cleanup_status '{cleanup_status}'.")
+        row = db.get(ExecutionRun, run_id)
+        if not row:
+            return None
+        row.status = status
+        row.container_id = container_id
+        row.exit_code = exit_code
+        row.timed_out = timed_out
+        row.failure_classification = failure_classification
+        row.cleanup_status = cleanup_status
+        if resource_profile_json is not None:
+            row.resource_profile_json = resource_profile_json
+        if environment_metadata_json is not None:
+            row.environment_metadata_json = environment_metadata_json
+        row.stdout_artifact_id = stdout_artifact_id
+        row.stderr_artifact_id = stderr_artifact_id
+        row.finished_at = utcnow()
+        row.duration_sec = duration_sec
+        db.flush()
+        return row
+
+    @staticmethod
+    def get(db: Session, run_id: str) -> Optional[ExecutionRun]:
+        return db.get(ExecutionRun, run_id)

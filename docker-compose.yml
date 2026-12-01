@@ -1,6 +1,41 @@
 version: "3.9"
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-repotask}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:-repotask_forge}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-repotask} -d ${POSTGRES_DB:-repotask_forge}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      - --appendonly
+      - "yes"
+      - --save
+      - "60 1"
+    volumes:
+      - redis_data:/data
+    # Never expose Redis port on 0.0.0.0 publicly by default
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=${REDIS_PASSWORD} redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   backend:
     build:
       context: ./backend
@@ -8,7 +43,12 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - backend_data:/app/data
+      - backend_data:/app/var
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       APP_ENV: ${APP_ENV:-development}
       DEMO_MODE: ${DEMO_MODE:-false}
@@ -20,20 +60,59 @@ services:
       GITLAB_URL: ${GITLAB_URL:-https://gitlab.com}
       GITLAB_TOKEN: ${GITLAB_TOKEN:-}
       GITLAB_PROJECT_ID: ${GITLAB_PROJECT_ID:-}
-      DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/autodev_guardian.db}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://repotask:${POSTGRES_PASSWORD}@postgres:5432/repotask_forge}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379/0}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-60}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      DATA_ROOT: /app/var
       LOG_FORMAT: ${LOG_FORMAT:-console}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/ready"]
       interval: 15s
       timeout: 5s
-      retries: 3
+      retries: 5
       start_period: 15s
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: >
+      python -m celery -A worker.celery_app:celery_app worker
+      --loglevel=INFO
+      --queues=${CELERY_DEFAULT_QUEUE:-repotask.jobs},${CELERY_STAGE_QUEUE:-repotask.stages}
+      --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
+    volumes:
+      - backend_data:/app/var
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      AI_MODEL: ${AI_MODEL:-mistral}
+      AI_ENDPOINT: ${AI_ENDPOINT:-http://host.docker.internal:11434}
+      AI_API_KEY: ${AI_API_KEY:-}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://repotask:${POSTGRES_PASSWORD}@postgres:5432/repotask_forge}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379/0}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+      DATA_ROOT: /app/var
+      LOG_FORMAT: ${LOG_FORMAT:-console}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -m celery -A worker.celery_app:celery_app inspect ping -d celery@$$HOSTNAME --timeout=5"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
 
   frontend:
     build:
@@ -54,21 +133,10 @@ services:
       retries: 3
       start_period: 20s
 
-  # Optional: sandbox for isolated code execution
-  # Build: docker build -t autodev-sandbox ./sandbox
-  # The backend uses the sandbox when SANDBOX_ENABLED=true
-  # sandbox:
-  #   build:
-  #     context: ./sandbox
-  #   network_mode: none          # no internet access
-  #   mem_limit: 256m
-  #   cpus: 0.5
-  #   read_only: true
-  #   tmpfs:
-  #     - /tmp:size=64m
-
 volumes:
   backend_data:
+  pg_data:
+  redis_data:
 
 networks:
   default:

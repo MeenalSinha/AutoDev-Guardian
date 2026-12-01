@@ -34,35 +34,35 @@
 - **Security:** Remediated **SEC-01**, **SEC-06** (ownership), **SEC-08** (chunked body limit).
 - **Completion Gate:** **PASSED** (`57 passed` Phase 1–3 + offline, `60 passed` authenticated `test_api.py`).
 
-### Phase 4 — Durable Job Queue & Worker Orchestration (Redis + Celery)
+### Phase 4 — Durable Job Queue & Worker Orchestration (Redis + Celery) **[COMPLETED]**
 - **Objective:** Replace daemon `threading.Thread` orchestration with durable Celery workers, Redis broker/pub-sub, stage checkpointing, and cancellation.
-- **Scope:** `backend/worker/`, `docker-compose.yml`, stage state machine.
-- **Tasks:** Configure Celery app + Redis broker; implement 18-stage DAG coordinator with checkpointed `PipelineStage` rows; implement cooperative cancellation flags in Redis; handle worker startup recovery for interrupted jobs.
+- **Scope:** `backend/worker/`, `backend/api/forge_routes.py`, `backend/core/repositories/core_repos.py`, `backend/alembic/versions/0002_phases_4_6_orchestration_and_runner.py`, `docker-compose.yml`.
+- **Tasks:** Configured Celery + Redis (`acks_late`, JSON serialization), Alembic migration `0002`, transactional `JobOutbox` + `reconcile_pending_outbox`, lease-fenced 18-stage DAG coordinator (`coordinator.py`), stale lease recovery (`recovery.py`), Redis+PG cooperative cancellation (`cancellation.py`), and honest `BLOCKED` status for unimplemented stages.
 - **Dependencies:** Phases 1–3.
-- **Deliverables:** `celery_app.py`, `pipeline_tasks.py`, Redis/Celery services in `docker-compose.yml`.
-- **Testing:** Worker integration tests for job enqueue -> stage progress -> restart recovery -> cancellation.
-- **Security:** Separates API process from worker execution; enforces per-job timeout limits.
-- **Completion Gate:** Jobs survive API restart and cleanly transition across stages in Celery worker.
+- **Deliverables:** `worker/` package, `0002` migration, updated `forge_routes.py`, `docker-compose.yml`, Phase 4 docs & `PHASE_4_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase4_orchestration.py` (`5 passed` offline + live `test_live_redis_postgresql_and_celery_worker_end_to_end` against PostgreSQL 16 + Redis 7 + Celery worker).
+- **Security:** Separates API from worker execution; returns `503` when Redis down; prevents stale worker overwrites via `lease_token` fencing.
+- **Completion Gate:** **PASSED**.
 
-### Phase 5 — Safe Git Acquisition, Identity Verification & Baseline Runner
+### Phase 5 — Safe Git Acquisition, Identity Verification & Baseline Runner **[COMPLETED]**
 - **Objective:** Deterministically acquire allowlisted repositories, resolve 40-char commit SHAs, and verify baseline builds & test suites.
-- **Scope:** `backend/services/repo_service.py`, `backend/services/baseline_service.py`.
-- **Tasks:** Implement `RepoAcquirer` (allowlist check, URL validation, size quota, clean clone); implement `CommitSelector` (resolve release tags via `git rev-parse <tag>^{commit}`, reject dirty trees or unreleased dev snapshots); implement `BaselineRunner` executing `pip install -e .` and `pytest` inside isolated container (Phase 6 hook) and recording `BASELINE_TEST_RESULTS.json`.
-- **Dependencies:** Phases 2, 4, 6 (can develop git layer in parallel with Phase 6 runner).
-- **Deliverables:** `RepoService`, `BaselineService`, verified Click `8.5.1` (`cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`) baseline record.
-- **Testing:** Tests against local bare git fixtures + live `pallets/click` `8.5.1` clone verifying clean SHA resolution and dirty-tree rejection.
-- **Security:** Mitigates **THR-03** (symlink/path checks) and **REQ-02/REQ-05** (allowlist & clean commit).
-- **Completion Gate:** Click `8.5.1` acquires, installs, and records all baseline test nodeids automatically.
+- **Scope:** `backend/services/repo_service.py`, `backend/services/baseline_service.py`, `backend/worker/stage_handlers.py`.
+- **Tasks:** Implemented `RepoAcquirer`, `CleanRepoVerifier`, `RepositoryIdentityVerifier`, `CommitSelector`, SHA-256 `ArtifactStore` snapshotting, `BaselineRunner` (`defusedxml` JUnit XML + nodeid parser), and Stages 1–4 coordinator handlers.
+- **Dependencies:** Phases 2, 4, 6.
+- **Deliverables:** `repo_service.py`, `baseline_service.py`, `stage_handlers.py`, live Click `8.5.1` (`cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`) baseline verification & `BASELINE_TEST_RESULTS.json`.
+- **Testing:** `test_phase5_repo_acquisition.py` (`5 passed`), `test_phase5_6_e2e_click.py` (`1 passed`), plus real `pallets/click` `8.5.1` Docker baseline run (`2434 passed, 0 failed, 24 skipped, 1 xfailed, 31000 deselected`).
+- **Security:** Enforces allowlist URLs, git ref flag-injection validation, symlink/junction & dirty-tree checks, and zero host execution of untrusted repo tests.
+- **Completion Gate:** **PASSED**.
 
-### Phase 6 — Isolated Docker Execution Runner & Security Hardening
+### Phase 6 — Isolated Docker Execution Runner & Security Hardening **[COMPLETED]**
 - **Objective:** Eliminate host code execution (`SEC-02`) by building a hardened container execution service for repo builds, tests, and static checks.
-- **Scope:** `backend/services/execution_runner.py`, `runner/` base images.
-- **Tasks:** Implement Docker SDK/CLI wrapper enforcing `--user` non-root UID, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--network=none` (for internal test/patch verification), `--cpus`, `--memory`, `--pids-limit`, hard timeouts, container labeling, and guaranteed cleanup; ensure zero host/LLM secrets enter container env.
+- **Scope:** `backend/services/execution_runner.py`, `runner/python-click-runner/Dockerfile`.
+- **Tasks:** Built non-root offline runner image (`repotask-forge/python-click-runner:3.12`, UID/GID `10001`), implemented `ExecutionRunner` (`--cap-drop=ALL`, `no-new-privileges:true`, `--network=none`, read-only rootfs, bounded `/tmp` tmpfs, CPU/RAM/PID limits, secret canary scrubbing, timeout/cancellation kill, label-scoped orphan cleanup).
 - **Dependencies:** Phase 1, Docker Engine.
-- **Deliverables:** `ExecutionRunner` service, `python-click-runner` Dockerfile template.
-- **Testing:** Security verification tests inside container asserting non-root `id`, dropped capabilities, `network=none` blocks DNS/HTTP, and `env` lacks app secrets.
-- **Security:** Remediates **SEC-02**, **THR-02**, **THR-05**.
-- **Completion Gate:** All test/patch execution runs exclusively inside resource-capped, network-disabled containers.
+- **Deliverables:** `ExecutionRunner`, `runner/python-click-runner/Dockerfile`, `PHASE_6_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase6_execution_runner.py` (`4 passed` verifying live container UID/caps/network/readonly/limits/canary exclusion, timeout kill, cooperative cancel, output truncation, and orphan cleanup).
+- **Security:** Remediated **SEC-02**, **THR-02**, **THR-05**; Bandit `api core worker services -ll` reports 0 Medium/High issues.
+- **Completion Gate:** **PASSED**.
 
 ### Phase 7 — Language-Aware Repository Intelligence (AST + Test/Doc Indexing)
 - **Objective:** Replace `SimpleVectorStore` with real AST symbol extraction, call/import graph mapping, and documentation/changelog indexing.
