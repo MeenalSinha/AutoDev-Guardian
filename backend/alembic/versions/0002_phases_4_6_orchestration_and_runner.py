@@ -266,6 +266,10 @@ def downgrade() -> None:
         batch_op.drop_constraint("ck_baseline_status", type_="check")
         for fk_name in fk_names:
             batch_op.drop_constraint(fk_name, type_="foreignkey")
+    op.execute(
+        "UPDATE baseline_verifications SET status = 'errored' WHERE status = 'blocked'"
+    )
+    with op.batch_alter_table("baseline_verifications") as batch_op:
         batch_op.drop_column("failure_details")
         batch_op.drop_column("failure_classification")
         batch_op.drop_column("report_artifact_id")

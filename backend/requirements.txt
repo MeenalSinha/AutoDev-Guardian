@@ -24,6 +24,7 @@ aiosqlite==0.20.0
 
 # Distributed queue & worker orchestration
 celery==5.4.0
+kombu==5.4.2
 redis==5.0.7
 
 # Isolated container execution & safe XML parsing
