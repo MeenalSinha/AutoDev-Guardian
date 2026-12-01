@@ -1,6 +1,6 @@
 # Audit Logging Design — RepoTask Forge
 
-Implemented in [audit.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/core/audit.py) and persisted in the `audit_logs` table (`AuditLog` model).
+Implemented in [audit.py](../../backend/core/audit.py) and persisted in the `audit_logs` table (`AuditLog` model).
 
 ---
 

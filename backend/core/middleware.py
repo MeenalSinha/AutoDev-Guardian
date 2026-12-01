@@ -80,17 +80,21 @@ class RequestBodySizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        headers = {k.lower(): v for k, v in scope.get("headers", [])}
-        raw_cl = headers.get(b"content-length")
-        if raw_cl is not None:
-            try:
-                content_length = int(raw_cl.decode("ascii"))
-            except (UnicodeDecodeError, ValueError):
-                await self._send_json(send, 400, {"detail": "Invalid Content-Length header"})
+        cl_headers = [
+            v for k, v in scope.get("headers", []) if k.lower() == b"content-length"
+        ]
+        if cl_headers:
+            parsed_lengths: set[int] = set()
+            for raw_cl in cl_headers:
+                stripped = raw_cl.strip()
+                if not re.fullmatch(rb"[0-9]+", stripped):
+                    await self._send_json(send, 400, {"detail": "Invalid Content-Length header"})
+                    return
+                parsed_lengths.add(int(stripped.decode("ascii")))
+            if len(parsed_lengths) > 1:
+                await self._send_json(send, 400, {"detail": "Conflicting Content-Length headers"})
                 return
-            if content_length < 0:
-                await self._send_json(send, 400, {"detail": "Invalid Content-Length header"})
-                return
+            content_length = next(iter(parsed_lengths))
             if content_length > self.max_bytes:
                 await self._send_json(send, 413, {"detail": "Request too large"})
                 return
@@ -103,7 +107,7 @@ class RequestBodySizeLimitMiddleware:
         async def wrapped_send(message: dict) -> None:
             nonlocal response_started, sent_413
             if limit_exceeded:
-                if not sent_413:
+                if not response_started and not sent_413:
                     sent_413 = True
                     response_started = True
                     await self._send_json(send, 413, {"detail": "Request too large"})

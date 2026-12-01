@@ -10,12 +10,18 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
 
-from core.models import PipelineLogModel, PipelineModel, ResearchSessionModel, User
+from core.models import (
+    USER_ROLES,
+    PipelineLogModel,
+    PipelineModel,
+    ResearchSessionModel,
+    User,
+)
 
 
 def _parse_dt(value: Any) -> datetime:
@@ -38,12 +44,26 @@ def _normalize_uuid(raw_id: Any) -> str:
 def migrate_legacy_sqlite_data(
     source_sqlite_url: str,
     target_session: Session,
+    *,
+    default_role: str = "viewer",
+    role_overrides: Optional[dict[str, str]] = None,
 ) -> dict[str, int]:
     """
     Copy existing legacy records into `target_session` idempotently.
 
-    Returns counts of inserted rows per table. Never deletes source data.
+    Migrated legacy accounts receive least-privilege `default_role` (`viewer`)
+    unless explicitly mapped in `role_overrides` — never elevates automatically
+    based on username. Never deletes source data.
     """
+    if default_role not in USER_ROLES:
+        raise ValueError(f"Invalid default_role '{default_role}'.")
+    overrides = role_overrides or {}
+    for uname, mapped_role in overrides.items():
+        if mapped_role not in USER_ROLES:
+            raise ValueError(
+                f"Invalid override role '{mapped_role}' for user '{uname}'."
+            )
+
     src_engine = create_engine(source_sqlite_url)
     counts = {"users": 0, "pipelines": 0, "pipeline_logs": 0, "research_sessions": 0}
     user_id_map: dict[str, str] = {}
@@ -63,13 +83,17 @@ def migrate_legacy_sqlite_data(
                     user_id_map[str(r["id"])] = new_uid
                     existing = (
                         target_session.query(User)
-                        .filter((User.id == new_uid) | (User.username == r["username"]))
+                        .filter(
+                            (User.id == new_uid)
+                            | (User.username == r["username"])
+                            | (User.email == r["email"])
+                        )
                         .first()
                     )
                     if existing:
                         user_id_map[str(r["id"])] = str(existing.id)
                         continue
-                    role = "admin" if r["username"] == "admin" else "operator"
+                    role = overrides.get(str(r["username"]), default_role)
                     target_session.add(
                         User(
                             id=new_uid,
@@ -77,7 +101,7 @@ def migrate_legacy_sqlite_data(
                             email=r["email"],
                             hashed_password=r["hashed_password"],
                             role=role,
-                            is_active=bool(r["is_active"]),
+                            is_active=bool(r["is_active"]) if r["is_active"] is not None else True,
                             created_at=_parse_dt(r["created_at"]),
                             updated_at=datetime.now(timezone.utc),
                             last_login=_parse_dt(r["last_login"]) if r["last_login"] else None,
@@ -125,18 +149,34 @@ def migrate_legacy_sqlite_data(
                         "SELECT pipeline_id, timestamp, agent, message, level FROM pipeline_logs ORDER BY id ASC"
                     )
                 ).mappings()
+                existing_logs = {
+                    (
+                        str(row.pipeline_id),
+                        row.timestamp.replace(tzinfo=timezone.utc) if row.timestamp.tzinfo is None else row.timestamp.astimezone(timezone.utc),
+                        row.agent,
+                        row.message,
+                        row.level,
+                    )
+                    for row in target_session.query(PipelineLogModel).all()
+                }
                 for r in rows:
-                    if target_session.get(PipelineModel, str(r["pipeline_id"])) is None:
+                    pid_str = str(r["pipeline_id"])
+                    if target_session.get(PipelineModel, pid_str) is None:
+                        continue
+                    ts = _parse_dt(r["timestamp"]).astimezone(timezone.utc)
+                    sig = (pid_str, ts, r["agent"], r["message"], r["level"])
+                    if sig in existing_logs:
                         continue
                     target_session.add(
                         PipelineLogModel(
-                            pipeline_id=str(r["pipeline_id"]),
-                            timestamp=_parse_dt(r["timestamp"]),
+                            pipeline_id=pid_str,
+                            timestamp=ts,
                             agent=r["agent"],
                             message=r["message"],
                             level=r["level"],
                         )
                     )
+                    existing_logs.add(sig)
                     counts["pipeline_logs"] += 1
                 target_session.flush()
 

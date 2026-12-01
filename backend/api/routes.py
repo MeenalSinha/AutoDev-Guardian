@@ -18,8 +18,6 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
 import agents.research_agent as research_agent
@@ -33,13 +31,13 @@ from core.audit import AuditService
 from core.auth import UserPublic
 from core.database import get_db_session
 from core.orchestrator import start_pipeline_async
+from core.rate_limit import limiter
 from core.state import state
 from core.vector_db import vector_db
 from gitlab.client import gitlab_client
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-limiter = Limiter(key_func=get_remote_address)
 
 _MAX_SSE_DURATION_SEC = 300.0
 

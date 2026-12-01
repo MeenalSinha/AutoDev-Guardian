@@ -8,9 +8,11 @@ SQLAlchemy 2.0 database engine, session lifecycle, health checks, and configurat
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import contextmanager
 from typing import Any, Generator, Optional
 
+from fastapi import Request
 from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -58,6 +60,57 @@ def build_engine(settings: Optional[Settings] = None) -> Engine:
     return new_engine
 
 
+_db_lock = threading.RLock()
+
+
+class DatabaseManager:
+    """App-scoped SQLAlchemy Engine and SessionLocal lifecycle owner."""
+
+    def __init__(self, settings: Optional[Settings] = None) -> None:
+        self.settings = settings or get_settings()
+        self.database_url = self.settings.get_database_url()
+        self.engine: Engine = build_engine(self.settings)
+        self.SessionLocal = sessionmaker(
+            bind=self.engine,
+            autocommit=False,
+            autoflush=False,
+            expire_on_commit=False,
+        )
+
+    @contextmanager
+    def session(self) -> Generator[Session, None, None]:
+        db = self.SessionLocal()
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def create_tables(self) -> None:
+        if self.settings.app_env == "production":
+            raise RuntimeError(
+                "Automatic create_tables() is forbidden in production. Run Alembic migrations instead."
+            )
+        Base.metadata.create_all(bind=self.engine)
+        logger.info("DB schema verified: %s", redact_url_credentials(self.database_url))
+
+    def health(self) -> dict[str, Any]:
+        try:
+            with self.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return {"ok": True, "dialect": self.engine.dialect.name}
+        except Exception as exc:
+            logger.error("Database health check failed: %s", type(exc).__name__)
+            return {"ok": False, "dialect": self.engine.dialect.name}
+
+    def dispose(self) -> None:
+        if self.engine is not None:
+            self.engine.dispose()
+
+
 DATABASE_URL = get_settings().get_database_url()
 engine: Engine = build_engine(get_settings())
 SessionLocal = sessionmaker(
@@ -69,21 +122,23 @@ SessionLocal = sessionmaker(
 
 
 def configure_database(settings: Optional[Settings] = None) -> Engine:
-    """Reconfigure module engine and SessionLocal (useful for tests/CLI)."""
+    """Reconfigure module engine and SessionLocal thread-safely (useful for tests/CLI)."""
     global DATABASE_URL, engine
     cfg = settings or get_settings()
-    if engine is not None:
-        engine.dispose()
-    DATABASE_URL = cfg.get_database_url()
-    engine = build_engine(cfg)
-    SessionLocal.configure(bind=engine)
-    return engine
+    with _db_lock:
+        if engine is not None:
+            engine.dispose()
+        DATABASE_URL = cfg.get_database_url()
+        engine = build_engine(cfg)
+        SessionLocal.configure(bind=engine)
+        return engine
 
 
 def dispose_database() -> None:
     """Dispose active connection pools cleanly on shutdown."""
-    if engine is not None:
-        engine.dispose()
+    with _db_lock:
+        if engine is not None:
+            engine.dispose()
 
 
 def create_tables() -> None:
@@ -125,9 +180,13 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def get_db_session() -> Generator[Session, None, None]:
-    """FastAPI request-scoped database session dependency."""
-    db = SessionLocal()
+def get_db_session(request: Request) -> Generator[Session, None, None]:
+    """FastAPI request-scoped database session dependency (prefers app.state.db_manager)."""
+    db_manager: Optional[DatabaseManager] = (
+        getattr(request.app.state, "db_manager", None) if request is not None else None
+    )
+    factory = db_manager.SessionLocal if db_manager is not None else SessionLocal
+    db = factory()
     try:
         yield db
         db.commit()
@@ -141,6 +200,7 @@ def get_db_session() -> Generator[Session, None, None]:
 __all__ = [
     "Base",
     "DATABASE_URL",
+    "DatabaseManager",
     "PipelineLogModel",
     "PipelineModel",
     "PipelineRepository",

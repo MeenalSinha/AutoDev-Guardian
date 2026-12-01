@@ -15,14 +15,14 @@ from typing import Optional
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from core.config import get_settings
-from core.database import UserModel, get_db
+from core.config import Settings, get_settings
+from core.database import UserModel, get_db_session
 from core.models import USER_ROLES
 
 logger = logging.getLogger(__name__)
@@ -37,12 +37,12 @@ class PasswordPolicyError(ValueError):
     """Raised when a password violates configured complexity/length rules."""
 
 
-def _jwt_config() -> tuple[str, str, int]:
-    settings = get_settings()
+def _jwt_config(settings: Optional[Settings] = None) -> tuple[str, str, int]:
+    cfg = settings or get_settings()
     return (
-        settings.get_jwt_secret(),
-        settings.jwt_algorithm,
-        settings.jwt_expire_minutes,
+        cfg.get_jwt_secret(),
+        cfg.jwt_algorithm,
+        cfg.jwt_expire_minutes,
     )
 
 
@@ -94,8 +94,14 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 # ─── Token helpers ────────────────────────────────────────────────────────────
 
-def create_access_token(user_id: str, username: str, role: str = "viewer") -> str:
-    secret_key, algorithm, expire_minutes = _jwt_config()
+def create_access_token(
+    user_id: str,
+    username: str,
+    role: str = "viewer",
+    *,
+    settings: Optional[Settings] = None,
+) -> str:
+    secret_key, algorithm, expire_minutes = _jwt_config(settings)
     now = datetime.now(timezone.utc)
     expire = now + timedelta(minutes=expire_minutes)
     payload = {
@@ -110,15 +116,24 @@ def create_access_token(user_id: str, username: str, role: str = "viewer") -> st
     return jwt.encode(payload, secret_key, algorithm=algorithm)
 
 
-def decode_token(token: str) -> Optional[dict]:
+def decode_token(
+    token: str,
+    *,
+    settings: Optional[Settings] = None,
+) -> Optional[dict]:
     if not token:
         return None
-    secret_key, algorithm, _ = _jwt_config()
+    secret_key, algorithm, _ = _jwt_config(settings)
     try:
-        payload = jwt.decode(token, secret_key, algorithms=[algorithm])
+        payload = jwt.decode(
+            token,
+            secret_key,
+            algorithms=[algorithm],
+            options={"require_exp": True},
+        )
     except JWTError:
         return None
-    if not payload.get("sub"):
+    if not payload.get("sub") or payload.get("type") != "access":
         return None
     return payload
 
@@ -149,11 +164,13 @@ def create_user(
     *,
     role: str = "viewer",
     is_active: bool = True,
+    settings: Optional[Settings] = None,
 ) -> dict:
     """Create a user with validated role and Argon2id password hash."""
     if role not in USER_ROLES:
         raise ValueError(f"Invalid role '{role}'. Must be one of {USER_ROLES}.")
-    validate_password_strength(password)
+    min_len = settings.password_min_length if settings is not None else None
+    validate_password_strength(password, min_length=min_len)
     now = datetime.now(timezone.utc)
     user = UserModel(
         id=str(uuid.uuid4()),
@@ -201,25 +218,29 @@ def authenticate_user(
 # ─── FastAPI base dependencies ────────────────────────────────────────────────
 
 def get_current_user(
+    request: Request,
     token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db_session),
 ) -> Optional[UserPublic]:
     """Return authenticated active user from live DB record or None."""
     if not token:
         return None
-    payload = decode_token(token)
+    cfg: Optional[Settings] = (
+        getattr(request.app.state, "settings", None) if request is not None else None
+    )
+    payload = decode_token(token, settings=cfg)
     if not payload:
         return None
-    with get_db() as db:
-        user = db.get(UserModel, payload.get("sub"))
-        if not user or not user.is_active:
-            return None
-        return UserPublic(
-            id=str(user.id),
-            username=user.username,
-            email=user.email,
-            role=user.role,
-            is_active=user.is_active,
-        )
+    user = db.get(UserModel, payload.get("sub"))
+    if not user or not user.is_active:
+        return None
+    return UserPublic(
+        id=str(user.id),
+        username=user.username,
+        email=user.email,
+        role=user.role,
+        is_active=user.is_active,
+    )
 
 
 def require_user(

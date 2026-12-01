@@ -19,9 +19,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
 
 from core.config import Settings, get_settings
 from core.logging_config import setup_logging
@@ -30,6 +29,7 @@ from core.middleware import (
     RequestCorrelationMiddleware,
 )
 from core.path_manager import PathManager
+from core.rate_limit import limiter
 from core.repo_allowlist import get_repository_allowlist
 
 # ── 1. Settings & Logging ─────────────────────────────────────────────────────
@@ -42,6 +42,7 @@ from api.auth_routes import router as auth_router
 from api.forge_routes import forge_router
 from api.routes import router as api_router
 from core.database import (
+    DatabaseManager,
     check_database_health,
     configure_database,
     create_tables,
@@ -53,6 +54,8 @@ from core.state import state
 def create_app(app_settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application from validated Settings."""
     cfg = app_settings or get_settings()
+    if cfg.app_env == "test":
+        limiter.reset()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -60,19 +63,20 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         logger.info("Configuration summary: %s", cfg.safe_summary())
         PathManager.from_settings(cfg).ensure_base_directories()
         get_repository_allowlist(cfg.repo_allowlist_path)
+        db_manager = DatabaseManager(cfg)
+        _app.state.db_manager = db_manager
         configure_database(cfg)
         if cfg.app_env != "production":
-            create_tables()
-        health_info = check_database_health()
+            db_manager.create_tables()
+        health_info = db_manager.health()
         if not health_info["ok"]:
             raise RuntimeError("Database connectivity check failed during startup.")
         state.init_db()
         logger.info("%s ready.", cfg.app_name)
         yield
+        db_manager.dispose()
         dispose_database()
         logger.info("%s shutting down.", cfg.app_name)
-
-    limiter = Limiter(key_func=get_remote_address)
 
     application = FastAPI(
         lifespan=lifespan,
@@ -118,9 +122,10 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         }
 
     @application.get("/health/ready")
-    def readiness():
+    def readiness(request: Request):
         """Public readiness endpoint — minimal status without infrastructure details."""
-        db_status = check_database_health()
+        db_manager = getattr(request.app.state, "db_manager", None)
+        db_status = db_manager.health() if db_manager is not None else check_database_health()
         if not db_status["ok"]:
             return JSONResponse(
                 status_code=503,

@@ -76,16 +76,30 @@ class AuditService:
         Persist a security audit event in an independent transaction so an
         ensuing HTTPException(401/403/404) never rolls back the audit trail.
         """
-        with get_db() as audit_db:
-            AuditService.record(
-                audit_db,
-                action=action,
-                resource_type=resource_type,
-                resource_id=resource_id,
-                actor_user_id=actor_user_id,
-                outcome=outcome,
-                request=request,
-                request_id=request_id,
-                ip_address=ip_address,
-                details=details,
+        db_manager = (
+            getattr(request.app.state, "db_manager", None)
+            if request is not None and hasattr(request, "app")
+            else None
+        )
+        ctx = db_manager.session() if db_manager is not None else get_db()
+        try:
+            with ctx as audit_db:
+                AuditService.record(
+                    audit_db,
+                    action=action,
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    actor_user_id=actor_user_id,
+                    outcome=outcome,
+                    request=request,
+                    request_id=request_id,
+                    ip_address=ip_address,
+                    details=details,
+                )
+        except Exception as exc:
+            logger.error(
+                "Failed to persist isolated audit record (action=%s, err=%s)",
+                action,
+                type(exc).__name__,
             )
+            raise

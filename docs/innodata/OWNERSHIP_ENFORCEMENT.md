@@ -1,6 +1,6 @@
 # Ownership Enforcement & Anti-IDOR Policy — RepoTask Forge
 
-Implemented in [dependencies.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/api/dependencies.py).
+Implemented in [dependencies.py](../../backend/api/dependencies.py).
 
 ---
 

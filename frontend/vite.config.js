@@ -1,11 +1,21 @@
-import { defineConfig } from 'vite'
+import { defineConfig, transformWithEsbuild } from 'vite'
 import react from '@vitejs/plugin-react'
 
+const jsxInJsPlugin = {
+  name: 'jsx-in-js',
+  enforce: 'pre',
+  transform(code, id) {
+    if (/src[\\/].*\.js$/.test(id) && !id.includes('node_modules')) {
+      return transformWithEsbuild(code, id, { loader: 'jsx', jsx: 'automatic' })
+    }
+  },
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [jsxInJsPlugin, react()],
   esbuild: {
     loader: 'jsx',
-    include: /src\/.*\.js$/,
+    include: /src[\\/].*\.[jt]sx?$/,
     exclude: [],
   },
   optimizeDeps: {
@@ -31,5 +41,10 @@ export default defineConfig({
         main: './index.html',
       },
     },
+  },
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    clearMocks: true,
   },
 })
