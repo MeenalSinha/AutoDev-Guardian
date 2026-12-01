@@ -126,17 +126,20 @@ def reconcile_pending_outbox(
     celery_app_instance: Optional[Celery] = None,
     limit: int = 25,
 ) -> dict[str, Any]:
-    """Attempt publication for due pending outbox entries."""
+    """Claim due pending outbox entries concurrency-safely and publish them."""
     cfg = settings or get_settings()
-    due_rows = OutboxRepository.list_due_pending(db, limit=limit)
+    due_rows = OutboxRepository.claim_due_pending(db, limit=limit, claim_lease_sec=60)
+    due_ids = [str(row.id) for row in due_rows]
+    db.commit()
+
     published = 0
     failed = 0
     errors: list[str] = []
-    for row in due_rows:
+    for outbox_id in due_ids:
         try:
             publish_outbox_entry(
                 db,
-                row.id,
+                outbox_id,
                 settings=cfg,
                 celery_app_instance=celery_app_instance,
             )
@@ -146,7 +149,7 @@ def reconcile_pending_outbox(
             failed += 1
             errors.append(redact_string(str(exc)))
     return {
-        "checked": len(due_rows),
+        "checked": len(due_ids),
         "published": published,
         "failed": failed,
         "errors": errors,

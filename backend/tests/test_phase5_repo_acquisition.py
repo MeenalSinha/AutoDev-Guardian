@@ -25,7 +25,7 @@ from core.database import configure_database, create_tables, get_db
 from core.models import Repository
 from core.path_manager import PathManager
 from core.repo_allowlist import validate_repository_identity
-from core.repositories import ProjectRepository, RepositoryRegistry, UserRepository
+from core.repositories import ProjectRepository, RepositoryRegistry, SnapshotRepository, UserRepository
 from core.auth import hash_password
 from services.baseline_service import (
     BaselineRunner,
@@ -329,3 +329,63 @@ def test_repo_acquirer_enforces_size_quota_and_cleans_up(isolated_env, tmp_path:
         / "job-quota"
     )
     assert not expected_dir.exists()
+
+
+def test_baseline_runner_rejects_incomplete_collection_even_when_executor_succeeds(
+    isolated_env, tmp_path: Path
+):
+    allowed_cfg = validate_repository_identity("pallets/click")
+
+    class _EmptyCollectionExecutor:
+        def execute_baseline(self, **_kwargs):
+            return {
+                "classification": "SUCCESS",
+                "exit_code": 0,
+                "stdout": "0 passed in 0.01s",
+                "stderr": "",
+                "collect_stdout": "ERROR collecting tests/test_broken.py\n",
+                "junit_xml": "",
+                "duration_sec": 0.01,
+                "environment": {},
+            }
+
+    with get_db() as db:
+        user = UserRepository.create(
+            db,
+            username="p5col",
+            email="p5col@example.com",
+            hashed_password=hash_password("StrongPass123!"),
+            role="operator",
+        )
+        repo_row = RepositoryRegistry.upsert_allowlisted(
+            db,
+            slug=allowed_cfg.slug,
+            owner_name=allowed_cfg.owner,
+            repo_name=allowed_cfg.name,
+            remote_url=allowed_cfg.canonical_url,
+            language=allowed_cfg.language,
+            package_manager="pip",
+            test_runner=allowed_cfg.test_framework,
+            license_spdx=allowed_cfg.expected_license_spdx,
+        )
+        snap = SnapshotRepository.create(
+            db,
+            repository_id=repo_row.id,
+            git_ref="8.5.1",
+            commit_sha="a" * 40,
+            is_clean=True,
+        )
+        outcome = BaselineRunner(
+            settings=isolated_env,
+            execution_runner=_EmptyCollectionExecutor(),
+        ).verify_baseline(
+            db,
+            snapshot_id=snap.id,
+            repo_path=tmp_path,
+            allowed_cfg=allowed_cfg,
+            git_ref="8.5.1",
+            commit_sha="a" * 40,
+            owner_id=user.id,
+        )
+        assert outcome.status == "failed"
+        assert outcome.failure_classification == "FAILED"

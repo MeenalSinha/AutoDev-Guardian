@@ -15,8 +15,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git less \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir --upgrade pip setuptools wheel \
-    && pip install --no-cache-dir pytest flit-core packaging
+    && pip install --no-cache-dir pip==26.3 setuptools==84.2.1 wheel==0.48.0 \
+    && pip install --no-cache-dir pytest==9.2.0 flit-core==4.2.0 packaging==26.4
 
 RUN groupadd -g "${RTF_GID}" rtf \
     && useradd -u "${RTF_UID}" -g "${RTF_GID}" -m -d /home/rtf -s /bin/sh rtf \

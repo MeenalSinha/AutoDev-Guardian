@@ -74,6 +74,21 @@ def reconcile_outbox_and_recovery() -> dict[str, Any]:
 
 
 @celery_app.task(
+    name="worker.reconcile_orphan_containers",
+    acks_late=True,
+)
+def reconcile_orphan_containers() -> dict[str, Any]:
+    """Periodic maintenance task removing strictly proven-orphaned runner containers."""
+    from services.execution_runner import ExecutionRunner
+
+    cfg = get_settings()
+    runner = ExecutionRunner(settings=cfg)
+    with get_db() as db:
+        removed = runner.reconcile_orphan_containers(db=db)
+    return {"orphans_removed": removed}
+
+
+@celery_app.task(
     name="worker.run_legacy_pipeline",
     acks_late=True,
 )

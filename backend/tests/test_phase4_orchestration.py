@@ -563,3 +563,85 @@ def test_live_redis_postgresql_and_celery_worker_end_to_end(tmp_path: Path):
             worker_proc.kill()
         eng.dispose()
         dispose_database()
+
+
+def test_beat_schedule_outbox_claiming_stage_lease_and_cross_session_cancel(tmp_path: Path):
+    from core.config import ConfigurationError
+    from core.repositories import OutboxRepository, StaleExecutionLeaseError
+    from worker.cancellation import is_job_cancelled
+
+    cfg = _make_cfg(tmp_path, "p4_audit_leads", RECOVERY_RECONCILE_INTERVAL_SEC="45", RUNNER_CLEANUP_INTERVAL_SEC="90")
+    c_app = build_celery_app(cfg)
+    assert "reconcile-outbox-and-stale-jobs" in c_app.conf.beat_schedule
+    assert "reconcile-orphan-containers" in c_app.conf.beat_schedule
+    assert c_app.conf.beat_schedule["reconcile-outbox-and-stale-jobs"]["schedule"] == 45.0
+    assert c_app.conf.beat_schedule["reconcile-orphan-containers"]["schedule"] == 90.0
+
+    # Production without REDIS_URL fails closed instead of falling back to localhost
+    prod_no_redis = load_settings(
+        overrides={
+            "APP_ENV": "production",
+            "JWT_SECRET_KEY": _STRONG_SECRET,
+            "DATABASE_URL": "postgresql+psycopg://u:p@localhost:5432/db",
+            "DEMO_MODE": "false",
+            "GITLAB_MOCK": "false",
+            "ALLOWED_ORIGINS": "https://forge.example.com",
+        }
+    )
+    with pytest.raises(ConfigurationError):
+        build_celery_app(prod_no_redis)
+
+    configure_database(cfg)
+    create_tables()
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        _u, _hdr, proj_id = _seed_project_for_operator(client, cfg, "auditp4")
+
+    with get_db() as db:
+        from core.repositories import ProjectRepository
+
+        proj = ProjectRepository.get(db, proj_id)
+        job, outbox = JobRepository.create_with_outbox(
+            db,
+            project_id=proj.id,
+            owner_id=proj.owner_id,
+            config_snapshot_json={},
+            stage_names=ordered_stage_ids(),
+            stage_max_retries={"repo_acquisition": 1},
+            task_name="worker.run_generation_job",
+            queue_name=cfg.celery_default_queue,
+        )
+        job_id = job.id
+
+    # Concurrency-safe outbox claiming prevents duplicate simultaneous claims
+    with get_db() as db:
+        claimed_first = OutboxRepository.claim_due_pending(db, limit=10, claim_lease_sec=60)
+        assert len(claimed_first) == 1
+        assert claimed_first[0].id == outbox.id
+    with get_db() as db:
+        claimed_second = OutboxRepository.claim_due_pending(db, limit=10, claim_lease_sec=60)
+        assert claimed_second == []
+
+    # Stage lease renewal rejects stale tokens and accepts active tokens
+    with get_db() as db:
+        JobRepository.claim_job_execution(
+            db, job_id, worker_id="w1", lease_token="jtok-1", lease_duration_sec=120
+        )
+        JobRepository.claim_stage_execution(
+            db, job_id, "repo_acquisition", worker_id="w1", lease_token="stok-1", lease_duration_sec=120
+        )
+        JobRepository.renew_stage_and_job_lease(
+            db, job_id, "repo_acquisition", job_lease_token="jtok-1", stage_lease_token="stok-1", lease_duration_sec=180
+        )
+        with pytest.raises(StaleExecutionLeaseError):
+            JobRepository.renew_stage_and_job_lease(
+                db, job_id, "repo_acquisition", job_lease_token="jtok-1", stage_lease_token="wrong", lease_duration_sec=180
+            )
+
+    # Cross-session cancellation is visible even when GenerationJob was already loaded in identity map
+    with get_db() as db_reader:
+        _ = JobRepository.get(db_reader, job_id)
+        assert is_job_cancelled(db_reader, job_id, settings=cfg) is False
+        with get_db() as db_writer:
+            JobRepository.request_cancel(db_writer, job_id, reason="Other session cancel")
+        assert is_job_cancelled(db_reader, job_id, settings=cfg) is True

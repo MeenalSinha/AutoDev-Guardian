@@ -11,6 +11,7 @@ Key reliability properties:
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any, Optional
 
 import redis
@@ -21,17 +22,36 @@ from core.redaction import redact_string, redact_url_credentials
 
 logger = logging.getLogger(__name__)
 
+_POOL_LOCK = threading.Lock()
+_REDIS_POOLS: dict[tuple[str, float, float], redis.ConnectionPool] = {}
+
+
+def _get_redis_pool(redis_url: str, socket_timeout: float, connect_timeout: float) -> redis.ConnectionPool:
+    key = (redis_url, float(socket_timeout), float(connect_timeout))
+    with _POOL_LOCK:
+        pool = _REDIS_POOLS.get(key)
+        if pool is None:
+            pool = redis.ConnectionPool.from_url(
+                redis_url,
+                socket_timeout=socket_timeout,
+                socket_connect_timeout=connect_timeout,
+                decode_responses=True,
+                max_connections=32,
+            )
+            _REDIS_POOLS[key] = pool
+        return pool
+
 
 def build_redis_client(settings: Optional[Settings] = None) -> redis.Redis:
-    """Create a configured Redis client from centralized Settings."""
+    """Create a configured pooled Redis client from centralized Settings."""
     cfg = settings or get_settings()
     redis_url = cfg.require_redis_url()
-    return redis.Redis.from_url(
+    pool = _get_redis_pool(
         redis_url,
-        socket_timeout=cfg.redis_socket_timeout_sec,
-        socket_connect_timeout=cfg.redis_connect_timeout_sec,
-        decode_responses=True,
+        cfg.redis_socket_timeout_sec,
+        cfg.redis_connect_timeout_sec,
     )
+    return redis.Redis(connection_pool=pool)
 
 
 def check_redis_health(settings: Optional[Settings] = None) -> dict[str, Any]:
@@ -69,9 +89,14 @@ def check_redis_health(settings: Optional[Settings] = None) -> dict[str, Any]:
 def build_celery_app(settings: Optional[Settings] = None) -> Celery:
     """Construct a validated Celery instance from centralized Settings."""
     cfg = settings or get_settings()
-    broker_url = cfg.get_redis_url() or "redis://localhost:6379/0"
-    if cfg.celery_broker_url is not None:
-        broker_url = cfg.celery_broker_url.get_secret_value()
+    if cfg.app_env == "production":
+        broker_url = cfg.get_celery_broker_url()
+    else:
+        broker_url = (
+            cfg.celery_broker_url.get_secret_value()
+            if cfg.celery_broker_url is not None
+            else (cfg.get_redis_url() or "redis://localhost:6379/0")
+        )
     backend_url = (
         cfg.celery_result_backend.get_secret_value()
         if cfg.celery_result_backend is not None
@@ -99,7 +124,20 @@ def build_celery_app(settings: Optional[Settings] = None) -> Celery:
             "worker.run_generation_job": {"queue": cfg.celery_default_queue},
             "worker.run_pipeline_stage": {"queue": cfg.celery_stage_queue},
             "worker.reconcile_outbox_and_recovery": {"queue": cfg.celery_default_queue},
+            "worker.reconcile_orphan_containers": {"queue": cfg.celery_default_queue},
             "worker.run_legacy_pipeline": {"queue": cfg.celery_default_queue},
+        },
+        beat_schedule={
+            "reconcile-outbox-and-stale-jobs": {
+                "task": "worker.reconcile_outbox_and_recovery",
+                "schedule": float(cfg.recovery_reconcile_interval_sec),
+                "options": {"queue": cfg.celery_default_queue},
+            },
+            "reconcile-orphan-containers": {
+                "task": "worker.reconcile_orphan_containers",
+                "schedule": float(cfg.runner_cleanup_interval_sec),
+                "options": {"queue": cfg.celery_default_queue},
+            },
         },
         broker_transport_options={
             "visibility_timeout": cfg.celery_visibility_timeout_sec,
