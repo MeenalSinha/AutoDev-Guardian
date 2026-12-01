@@ -1,12 +1,12 @@
 # RepoTask Forge (formerly AutoDev-Guardian)
 
-> Automated, repository-aware coding benchmark and Harbor `0.25.x` task-generation platform — Phases 1–6 foundation, distributed worker orchestration, repository acquisition, and isolated Docker execution implemented and verified.
+> Automated, repository-aware coding benchmark and Harbor `0.25.x` task-generation platform — Phases 1–10 foundation, distributed worker orchestration, repository acquisition, isolated Docker execution, repository intelligence, AI gateway, autonomous feature discovery, novelty verification, and anti-leakage specification generation implemented and verified.
 
 RepoTask Forge transforms an officially allowlisted target repository (`pallets/click`, `colinhacks/zod`, or `open-source-parsers/jsoncpp`) into five substantively different feature-development benchmark tasks without mutating or conflating the target benchmark repository with the Forge application codebase.
 
 ---
 
-## Current Implementation Status (Phases 0–6 Complete)
+## Current Implementation Status (Phases 0–10 Complete)
 
 - **Phase 0 — Verification & Baseline Selection:**
   - Verified benchmark baseline: `pallets/click` tag `8.5.1`, commit SHA `cf19179e8e2fd54c601378cec9e0d21bb12b6fb1` (recorded in [`docs/innodata/BASELINE_METADATA.json`](docs/innodata/BASELINE_METADATA.json)).
@@ -16,8 +16,8 @@ RepoTask Forge transforms an officially allowlisted target repository (`pallets/
   - Explicit dotenv loading (`RTF_ENV_FILE` or `backend/.env` only; never walks parent directories).
   - Centralized log/audit secret redaction (`backend/core/redaction.py`), `PathManager` canonical confinement (`backend/core/path_manager.py`), externalized repository allowlist (`config/repositories.yaml`, `backend/core/repo_allowlist.py`), explicit AI/GitLab error propagation (no silent demo fallback), and pure-ASGI `RequestCorrelationMiddleware` (`X-Request-ID`).
 - **Phase 2 — Database Layer, Alembic Migrations & Content-Addressed Artifact Storage:**
-  - SQLAlchemy 2.0 ORM (`19` Forge core & legacy tables via Alembic `0002_phases_4_6_orchestration_and_runner.py`) and `DatabaseManager` (`backend/core/database.py`).
-  - Alembic schema migrations (`0001_initial_repotask_schema.py`, `0002_phases_4_6_orchestration_and_runner.py`) verified against live PostgreSQL 16 (`alembic upgrade head`, round-trip `downgrade base`, and zero-drift `alembic check`).
+  - SQLAlchemy 2.0 ORM (`24` Forge & legacy tables via Alembic `0003_phases_7_10_features.py`) and `DatabaseManager` (`backend/core/database.py`).
+  - Alembic schema migrations (`0001_initial_repotask_schema.py`, `0002_phases_4_6_runner.py`, `0003_phases_7_10_features.py`) verified against live PostgreSQL 16 (`alembic upgrade head`, round-trip `downgrade base`, and zero-drift `alembic check`).
   - Persistent database-backed `PipelineState` (`backend/core/state.py`) and SHA-256 `ArtifactStore` (`backend/core/artifacts.py`).
 - **Phase 3 — Authentication, RBAC, Ownership & Audit Logging:**
   - Argon2id + HS256 JWT authentication, policy-controlled registration, SlowAPI rate limiting, RBAC guards (`admin`, `operator`, `viewer`), anti-IDOR resource ownership (`404`), admin bootstrap CLI (`backend/manage.py bootstrap-admin`), secret-redacted `AuditLog`, and ASGI body size limits (`400`/`413`).
@@ -30,7 +30,15 @@ RepoTask Forge transforms an officially allowlisted target repository (`pallets/
   - Non-root offline `runner/python-click-runner/Dockerfile` (`USER 10001:10001`, `git`, `less`, `pytest`, `flit-core`).
   - Hardened Docker SDK `ExecutionRunner` (`backend/services/execution_runner.py`) enforcing `--cap-drop=ALL`, `no-new-privileges:true`, `--network=none`, read-only rootfs, bounded `/tmp` tmpfs, CPU/RAM/PID quotas, host secret scrubbing, timeouts, cancellation kill, `defusedxml` JUnit XML parsing, and label-scoped orphan cleanup.
   - Verified live `pallets/click` `8.5.1` (`cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`) inside isolated container: **`2434 passed, 0 failed, 24 skipped, 1 xfailed, 31000 deselected`** ([`docs/innodata/BASELINE_TEST_RESULTS.json`](docs/innodata/BASELINE_TEST_RESULTS.json)).
-- **Phases 7–18:** Repository intelligence, AI Gateway, feature discovery, reference patch/test generation, Harbor packaging, and NOP/ORACLE validation are scheduled for upcoming phases.
+- **Phase 7 — Language-Aware Repository Intelligence (Stage 5):**
+  - Pure-AST Python analyzer, symbol & call/inheritance graph (`SymbolGraph`), documentation & changelog indexer (`DocIndexer`), test-to-source mapper (`TestSourceMapper`), and hybrid BM25 + optional embedding retrieval persisted to PostgreSQL `RepositoryIndex` + SHA-256 `ArtifactStore` (`backend/services/repo_intelligence/`). Zero host import/execution of target repository code.
+- **Phase 8 — Provider-Independent AI Gateway & Telemetry:**
+  - Multi-provider HTTPX gateway (`openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible`) in `backend/services/llm/` with external YAML prompts (`backend/services/llm/prompts/`), `<untrusted_repo_content>` anti-injection delimiters, Pydantic v2 structured output repair, Redis+PG rate limiting, budget guards, and `LLMCallLog` accounting. Zero silent demo fallback.
+- **Phase 9 — Feature Opportunity Discovery & Novelty Verification (Stages 6–7):**
+  - Subsystem-grounded `DiscoveryService` (`backend/services/discovery_service.py`) with deterministic bug-fix/refactor rejection and 5-dimension explainable scoring; deterministic `NoveltyVerifier` (`backend/services/novelty_verifier.py`) checking AST symbols & inherited parameters, decorators, docs/changelogs, read-only upstream Git history, and pairwise deduplication to select `>=5` diverse `verified_novel` tasks.
+- **Phase 10 — Feature Specification & Anti-Leakage Linter (Stage 8):**
+  - `SpecGenerator` & `SpecLinter` (`backend/services/spec_generator.py`, `backend/services/spec_linter.py`) producing immutable, SHA-256 locked `instruction.md` artifacts guaranteed free of hidden tests, diffs, verifier paths, internal workspace IDs, or vague acceptance criteria.
+- **Phases 11–19:** Reference patch generation, feature/regression test generation, Harbor `0.25.x` packaging, NOP/ORACLE validation, mutation/diversity gates, UI redesign, and final competition run remain scheduled (`BLOCKED` honestly at Stage 9).
 
 ---
 
@@ -48,11 +56,11 @@ AutoDev-Guardian/
 │   │   ├── forge_routes.py        # /api/{repositories,projects,jobs,artifacts,admin/*}
 │   │   └── routes.py              # Authenticated & ownership-scoped pipeline/research/metrics API
 │   ├── core/                      # Config, auth/RBAC, redaction, PathManager, ORM, repos
-│   ├── services/                  # Phase 5-6 repo acquisition, baseline runner & Docker runner
-│   ├── worker/                    # Phase 4 Celery app, outbox, 18-stage DAG coordinator, recovery
+│   ├── services/                  # Repo acquisition, Docker runner, AST intel, AI Gateway, discovery & specs
+│   ├── worker/                    # Phase 4 Celery app, outbox, 18-stage DAG coordinator (Stages 1–8 wired)
 │   ├── main.py                    # FastAPI app factory (`create_app`) & lifespan wiring
 │   ├── manage.py                  # Management CLI (`bootstrap-admin`)
-│   └── tests/                     # Phase 1–6, audit, offline, Docker security & API tests
+│   └── tests/                     # Phase 1–10, audit, offline, Docker security & API tests
 ├── runner/
 │   └── python-click-runner/       # Non-root offline Click Dockerfile (UID 10001)
 ├── frontend/
@@ -122,7 +130,7 @@ Run test modules cleanly without cross-process SQLite file collisions:
 ```bash
 cd backend
 python -m compileall -q .
-python -m pytest tests/test_phase1_foundation.py tests/test_phase2_persistence.py tests/test_phase3_security.py tests/test_phase1_3_audit.py tests/test_phase4_orchestration.py tests/test_phase5_repo_acquisition.py tests/test_offline.py -v
+python -m pytest tests/test_phase1_foundation.py tests/test_phase2_persistence.py tests/test_phase3_security.py tests/test_phase1_3_audit.py tests/test_phase4_orchestration.py tests/test_phase5_repo_acquisition.py tests/test_phase7_repo_intelligence.py tests/test_phase8_llm_gateway.py tests/test_phase9_discovery.py tests/test_phase9_novelty.py tests/test_phase10_spec_linter.py tests/test_phase10_spec_generator.py tests/test_phase7_10_e2e_click.py tests/test_offline.py -k "not live_redis and not postgresql" -v
 python -m pytest tests/test_phase6_execution_runner.py tests/test_phase5_6_e2e_click.py -v
 python -m pytest tests/test_api.py -k "not test_real_pypi_fetch" -v
 ```
@@ -164,6 +172,7 @@ npm run build
 | **Allowlist & Projects** | `GET /api/repositories`, `GET /api/projects`, `GET /api/projects/{project_id}` | Authenticated (`owner` or `admin`; cross-user access returns `404`) |
 | **Project / Job / Artifact Mutation** | `POST/PATCH/DELETE /api/projects*`, `POST /api/projects/{id}/jobs`, `POST/DELETE /api/projects/{id}/artifacts*` | `operator` or `admin` + resource ownership |
 | **Artifact Download** | `GET /api/artifacts/{artifact_id}` | Authenticated owner or `admin` + SHA-256 verification |
+| **Repo Intelligence, LLM, Candidates & Specs** | `GET /api/jobs/{id}/repository-index*`, `/llm-usage`, `/candidates*`, `/specifications*` | Authenticated owner or `admin` (`404` on cross-user access) |
 | **Admin Governance** | `GET /api/admin/users`, `PATCH /api/admin/users/{id}/role`, `GET /api/admin/audit-logs` | `admin` only (`403` + `rbac.denied` audit otherwise) |
 | **Legacy Operational Routes** | `POST /api/pipeline/start`, `GET /api/pipelines`, `GET/POST /api/pipeline/{id}*`, `/api/research*`, `/api/gitlab*`, `/api/deploy/{id}`, `/api/agents/status`, `/api/rag/*`, `/api/metrics`, `/api/stats` | Authenticated + RBAC (`operator`/`admin` for mutations) + ownership scoping |
 

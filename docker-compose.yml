@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -36,6 +34,20 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://repotask:${POSTGRES_PASSWORD}@postgres:5432/repotask_forge}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+    restart: "no"
+
   backend:
     build:
       context: ./backend
@@ -44,11 +56,14 @@ services:
       - "8000:8000"
     volumes:
       - backend_data:/app/var
+      - ./config:/config:ro
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:-development}
       DEMO_MODE: ${DEMO_MODE:-false}
@@ -67,6 +82,7 @@ services:
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       DATA_ROOT: /app/var
+      RTF_REPO_ALLOWLIST_PATH: /config/repositories.yaml
       LOG_FORMAT: ${LOG_FORMAT:-console}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
@@ -86,7 +102,7 @@ services:
       INFO: 1
       PING: 1
       EXEC: 0
-      VOLUMES: 0
+      VOLUMES: 1
       NETWORKS: 0
       BUILD: 0
       SWARM: 0
@@ -109,11 +125,14 @@ services:
       --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
     volumes:
       - backend_data:/app/var
+      - ./config:/config:ro
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       docker-proxy:
         condition: service_started
     networks:
@@ -131,6 +150,7 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
       DATA_ROOT: /app/var
       RTF_DOCKER_ENDPOINT: ${RTF_DOCKER_ENDPOINT:-tcp://docker-proxy:2375}
+      RTF_REPO_ALLOWLIST_PATH: /config/repositories.yaml
       LOG_FORMAT: ${LOG_FORMAT:-console}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
@@ -150,11 +170,14 @@ services:
       --loglevel=INFO
     volumes:
       - backend_data:/app/var
+      - ./config:/config:ro
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:-development}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://repotask:${POSTGRES_PASSWORD}@postgres:5432/repotask_forge}
@@ -162,6 +185,7 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
       DATA_ROOT: /app/var
       RTF_DOCKER_ENDPOINT: ${RTF_DOCKER_ENDPOINT:-tcp://docker-proxy:2375}
+      RTF_REPO_ALLOWLIST_PATH: /config/repositories.yaml
       LOG_FORMAT: ${LOG_FORMAT:-console}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped

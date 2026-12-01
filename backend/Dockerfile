@@ -5,8 +5,8 @@ RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
 WORKDIR /app
 
-# Install curl for healthcheck
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+# Install curl, git, and CA certificates for healthcheck and repo operations
+RUN apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Install deps first (layer caching)
@@ -19,8 +19,9 @@ COPY . .
 # Remove test files from production image
 RUN rm -rf tests/
 
-# Fix ownership
-RUN chown -R appuser:appgroup /app
+# Pre-create writable runtime directories before volume mounts & fix ownership
+RUN mkdir -p /app/var/workspaces /app/var/artifacts /app/var/tmp /app/var/repos \
+    && chown -R appuser:appgroup /app
 
 USER appuser
 

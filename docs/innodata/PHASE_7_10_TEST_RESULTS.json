@@ -1,0 +1,116 @@
+{
+  "audit_phase": "Phases 7-10 Combined Integration Audit",
+  "branch": "repotask-forge-phases-7-10",
+  "alembic_head": "0003_phases_7_10_features",
+  "orm_table_count": 24,
+  "baseline_repository": {
+    "slug": "pallets/click",
+    "release": "8.5.1",
+    "commit_sha": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1"
+  },
+  "dag_stages_implemented": [
+    "repo_acquisition",
+    "identity_verification",
+    "stable_commit_selection",
+    "baseline_test_verification",
+    "repository_intelligence",
+    "feature_opportunity_discovery",
+    "novelty_verification",
+    "feature_spec_generation"
+  ],
+  "next_unimplemented_stage": {
+    "stage_id": "reference_patch_generation",
+    "stage_order": 9,
+    "status": "failed",
+    "failure_classification": "BLOCKED"
+  },
+  "suites": [
+    {
+      "name": "Phases 1-4, Audit, Offline & API (SQLite)",
+      "command": "python -m pytest tests/test_phase1_foundation.py tests/test_phase2_persistence.py tests/test_phase3_security.py tests/test_phase1_3_audit.py tests/test_phase4_orchestration.py tests/test_offline.py tests/test_api.py -k \"not live_redis and not postgresql and not test_real_pypi_fetch\" -v --tb=short",
+      "passed": 134,
+      "failed": 0,
+      "deselected": 4,
+      "duration_sec": 193.05,
+      "status": "PASS"
+    },
+    {
+      "name": "Phases 5-6 Git, Docker ExecutionRunner & Stages 1-4 E2E",
+      "command": "python -m pytest tests/test_phase5_repo_acquisition.py tests/test_phase6_execution_runner.py tests/test_phase5_6_e2e_click.py -v --tb=short",
+      "passed": 11,
+      "failed": 0,
+      "deselected": 0,
+      "duration_sec": 105.03,
+      "status": "PASS"
+    },
+    {
+      "name": "Phases 7-10 Repo Intelligence, AI Gateway, Discovery, Novelty, Specs & Stages 5-8 E2E (SQLite + Click 8.5.1)",
+      "command": "python -m pytest tests/test_phase7_repo_intelligence.py tests/test_phase8_llm_gateway.py tests/test_phase9_discovery.py tests/test_phase9_novelty.py tests/test_phase10_spec_linter.py tests/test_phase10_spec_generator.py tests/test_phase7_10_e2e_click.py -k \"not postgresql\" -v --tb=short",
+      "passed": 18,
+      "failed": 0,
+      "deselected": 1,
+      "duration_sec": 132.31,
+      "status": "PASS"
+    },
+    {
+      "name": "Live PostgreSQL 16 Migrations & Audit",
+      "command": "python -m pytest tests/test_phase2_persistence.py tests/test_phase1_3_audit.py -k postgresql -v --tb=short",
+      "passed": 2,
+      "failed": 0,
+      "deselected": 18,
+      "duration_sec": 6.65,
+      "status": "PASS"
+    },
+    {
+      "name": "Live Redis 7, PostgreSQL 16 & Celery Worker E2E",
+      "command": "python -m pytest tests/test_phase4_orchestration.py -k live_redis -v --tb=short",
+      "passed": 1,
+      "failed": 0,
+      "deselected": 6,
+      "duration_sec": 68.73,
+      "status": "PASS"
+    },
+    {
+      "name": "Live PostgreSQL 16, Alembic 0003 check, Redis 7 & Docker Stages 1-8 E2E",
+      "command": "python -m pytest tests/test_phase7_10_e2e_click.py -k postgresql -v --tb=short",
+      "passed": 1,
+      "failed": 0,
+      "deselected": 1,
+      "duration_sec": 17.35,
+      "status": "PASS"
+    },
+    {
+      "name": "Frontend Vitest Unit Tests",
+      "command": "npx vitest run",
+      "passed": 6,
+      "failed": 0,
+      "deselected": 0,
+      "duration_sec": 12.59,
+      "status": "PASS"
+    }
+  ],
+  "static_and_build_checks": {
+    "compileall": {"status": "PASS", "exit_code": 0},
+    "bandit_sast": {
+      "command": "python -m bandit -r api core worker services -ll -q",
+      "medium_or_high_issues": 0,
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    "alembic_roundtrip_pg16": {
+      "command": "alembic downgrade base && alembic upgrade head && alembic check",
+      "head": "0003_phases_7_10_features",
+      "status": "PASS"
+    },
+    "hardcoding_scan": {
+      "directories": ["backend/services", "backend/worker", "backend/api"],
+      "hits": 0,
+      "status": "PASS"
+    },
+    "frontend_vite_build": {
+      "modules_transformed": 639,
+      "duration_sec": 3.37,
+      "status": "PASS"
+    }
+  }
+}

@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.models import (
@@ -18,6 +18,12 @@ from core.models import (
     EXECUTION_RUN_STATUSES,
     JOB_OUTBOX_STATUSES,
     JOB_STATUSES,
+    LLM_CALL_STATUSES,
+    LLM_COST_STATUSES,
+    LLM_TOKEN_SOURCES,
+    NOVELTY_STATUSES,
+    REPO_INDEX_STATUSES,
+    SPEC_LINT_STATUSES,
     STAGE_STATUSES,
     USER_ROLES,
     Artifact,
@@ -30,11 +36,13 @@ from core.models import (
     HarborTask,
     JobLog,
     JobOutbox,
+    LLMCallLog,
     PipelineStage,
     Project,
     QualityReport,
     ReferencePatch,
     Repository,
+    RepositoryIndex,
     RepositorySnapshot,
     TestSuite,
     User,
@@ -839,18 +847,81 @@ class TaskRepository:
         proposal_summary: str,
         target_files_json: Optional[list[str]] = None,
         task_type: str = "feature",
+        snapshot_id: Optional[str] = None,
+        candidate_key: Optional[str] = None,
+        rationale: str = "",
+        acceptance_criteria_outline_json: Optional[list[str]] = None,
+        novelty_status: str = "pending",
+        novelty_evidence_json: Optional[dict[str, Any]] = None,
+        verification_checks_json: Optional[dict[str, Any]] = None,
+        score_breakdown_json: Optional[dict[str, Any]] = None,
+        rank_score: float = 0.0,
+        selected_for_generation: bool = False,
     ) -> FeatureCandidate:
+        if novelty_status not in NOVELTY_STATUSES:
+            raise ValueError(f"Invalid novelty_status '{novelty_status}'.")
         candidate = FeatureCandidate(
             job_id=job_id,
+            snapshot_id=snapshot_id,
+            candidate_key=candidate_key,
             title=title,
             target_subsystem=target_subsystem,
             target_files_json=target_files_json or [],
             proposal_summary=proposal_summary,
+            rationale=rationale,
+            acceptance_criteria_outline_json=acceptance_criteria_outline_json or [],
             task_type=task_type,
+            novelty_status=novelty_status,
+            novelty_evidence_json=novelty_evidence_json or {},
+            verification_checks_json=verification_checks_json or {},
+            score_breakdown_json=score_breakdown_json or {},
+            rank_score=rank_score,
+            selected_for_generation=selected_for_generation,
         )
         db.add(candidate)
         db.flush()
         return candidate
+
+    @staticmethod
+    def list_candidates_for_job(db: Session, job_id: str) -> list[FeatureCandidate]:
+        return list(
+            db.scalars(
+                select(FeatureCandidate)
+                .where(FeatureCandidate.job_id == job_id)
+                .order_by(FeatureCandidate.rank_score.desc(), FeatureCandidate.created_at.asc())
+            ).all()
+        )
+
+    @staticmethod
+    def update_candidate_novelty(
+        db: Session,
+        candidate_id: str,
+        *,
+        novelty_status: str,
+        novelty_evidence_json: Optional[dict[str, Any]] = None,
+        verification_checks_json: Optional[dict[str, Any]] = None,
+        selected_for_generation: Optional[bool] = None,
+        rank_score: Optional[float] = None,
+        score_breakdown_json: Optional[dict[str, Any]] = None,
+    ) -> FeatureCandidate:
+        if novelty_status not in NOVELTY_STATUSES:
+            raise ValueError(f"Invalid novelty_status '{novelty_status}'.")
+        row = db.get(FeatureCandidate, candidate_id)
+        if not row:
+            raise LookupError(f"FeatureCandidate '{candidate_id}' not found.")
+        row.novelty_status = novelty_status
+        if novelty_evidence_json is not None:
+            row.novelty_evidence_json = novelty_evidence_json
+        if verification_checks_json is not None:
+            row.verification_checks_json = verification_checks_json
+        if selected_for_generation is not None:
+            row.selected_for_generation = selected_for_generation
+        if rank_score is not None:
+            row.rank_score = rank_score
+        if score_breakdown_json is not None:
+            row.score_breakdown_json = score_breakdown_json
+        db.flush()
+        return row
 
     @staticmethod
     def create_specification(
@@ -859,19 +930,46 @@ class TaskRepository:
         candidate_id: str,
         version: int = 1,
         instruction_md_artifact_id: Optional[str] = None,
+        spec_json_artifact_id: Optional[str] = None,
         leakage_check_passed: bool = False,
+        lint_status: str = "pending",
+        lint_findings_json: Optional[list[dict[str, Any]]] = None,
         clarity_score: Optional[float] = None,
+        clarity_breakdown_json: Optional[dict[str, Any]] = None,
+        repair_attempts: int = 0,
+        immutable_locked: bool = False,
+        content_sha256: Optional[str] = None,
     ) -> FeatureSpecification:
+        if lint_status not in SPEC_LINT_STATUSES:
+            raise ValueError(f"Invalid lint_status '{lint_status}'.")
         spec = FeatureSpecification(
             candidate_id=candidate_id,
             version=version,
             instruction_md_artifact_id=instruction_md_artifact_id,
+            spec_json_artifact_id=spec_json_artifact_id,
             leakage_check_passed=leakage_check_passed,
+            lint_status=lint_status,
+            lint_findings_json=lint_findings_json or [],
             clarity_score=clarity_score,
+            clarity_breakdown_json=clarity_breakdown_json or {},
+            repair_attempts=repair_attempts,
+            immutable_locked=immutable_locked,
+            content_sha256=content_sha256,
         )
         db.add(spec)
         db.flush()
         return spec
+
+    @staticmethod
+    def list_specifications_for_job(db: Session, job_id: str) -> list[FeatureSpecification]:
+        return list(
+            db.scalars(
+                select(FeatureSpecification)
+                .join(FeatureCandidate, FeatureSpecification.candidate_id == FeatureCandidate.id)
+                .where(FeatureCandidate.job_id == job_id)
+                .order_by(FeatureCandidate.rank_score.desc(), FeatureSpecification.version.desc())
+            ).all()
+        )
 
     @staticmethod
     def create_reference_patch(
@@ -1342,3 +1440,194 @@ class ExecutionRunRepository:
     @staticmethod
     def get(db: Session, run_id: str) -> Optional[ExecutionRun]:
         return db.get(ExecutionRun, run_id)
+
+
+class RepositoryIndexRepository:
+    @staticmethod
+    def get_by_snapshot_and_versions(
+        db: Session,
+        snapshot_id: str,
+        *,
+        parser_version: str,
+        chunking_version: str,
+    ) -> Optional[RepositoryIndex]:
+        return db.scalar(
+            select(RepositoryIndex).where(
+                RepositoryIndex.snapshot_id == snapshot_id,
+                RepositoryIndex.parser_version == parser_version,
+                RepositoryIndex.chunking_version == chunking_version,
+            )
+        )
+
+    @staticmethod
+    def get_latest_for_snapshot(db: Session, snapshot_id: str) -> Optional[RepositoryIndex]:
+        return db.scalar(
+            select(RepositoryIndex)
+            .where(RepositoryIndex.snapshot_id == snapshot_id)
+            .order_by(RepositoryIndex.created_at.desc())
+        )
+
+    @staticmethod
+    def upsert(
+        db: Session,
+        *,
+        snapshot_id: str,
+        parser_version: str,
+        chunking_version: str,
+        status: str,
+        embedding_provider: Optional[str] = None,
+        embedding_model: Optional[str] = None,
+        embedding_dimensions: Optional[int] = None,
+        embedding_complete: bool = False,
+        file_count: int = 0,
+        symbol_count: int = 0,
+        doc_count: int = 0,
+        chunk_count: int = 0,
+        test_mapping_count: int = 0,
+        supported_languages_json: Optional[list[str]] = None,
+        unsupported_files_json: Optional[list[dict[str, Any]]] = None,
+        subsystems_json: Optional[list[dict[str, Any]]] = None,
+        index_artifact_id: Optional[str] = None,
+        checksum_sha256: Optional[str] = None,
+    ) -> RepositoryIndex:
+        if status not in REPO_INDEX_STATUSES:
+            raise ValueError(f"Invalid RepositoryIndex status '{status}'.")
+        row = RepositoryIndexRepository.get_by_snapshot_and_versions(
+            db,
+            snapshot_id,
+            parser_version=parser_version,
+            chunking_version=chunking_version,
+        )
+        if row is None:
+            row = RepositoryIndex(
+                snapshot_id=snapshot_id,
+                parser_version=parser_version,
+                chunking_version=chunking_version,
+            )
+            db.add(row)
+        row.status = status
+        row.embedding_provider = embedding_provider
+        row.embedding_model = embedding_model
+        row.embedding_dimensions = embedding_dimensions
+        row.embedding_complete = embedding_complete
+        row.file_count = file_count
+        row.symbol_count = symbol_count
+        row.doc_count = doc_count
+        row.chunk_count = chunk_count
+        row.test_mapping_count = test_mapping_count
+        row.supported_languages_json = supported_languages_json or []
+        row.unsupported_files_json = unsupported_files_json or []
+        row.subsystems_json = subsystems_json or []
+        row.index_artifact_id = index_artifact_id
+        row.checksum_sha256 = checksum_sha256
+        db.flush()
+        return row
+
+
+class LLMCallLogRepository:
+    @staticmethod
+    def record_call(
+        db: Session,
+        *,
+        provider: str,
+        model: str,
+        operation: str,
+        status: str,
+        token_source: str,
+        cost_status: str,
+        latency_ms: float,
+        job_id: Optional[str] = None,
+        project_id: Optional[str] = None,
+        stage_name: Optional[str] = None,
+        prompt_id: Optional[str] = None,
+        prompt_version: Optional[str] = None,
+        tokens_in: Optional[int] = None,
+        tokens_out: Optional[int] = None,
+        estimated_cost_usd: Optional[float] = None,
+        repair_attempts: int = 0,
+        error_classification: Optional[str] = None,
+        raw_payload_artifact_id: Optional[str] = None,
+    ) -> LLMCallLog:
+        if status not in LLM_CALL_STATUSES:
+            raise ValueError(f"Invalid LLM call status '{status}'.")
+        if token_source not in LLM_TOKEN_SOURCES:
+            raise ValueError(f"Invalid LLM token_source '{token_source}'.")
+        if cost_status not in LLM_COST_STATUSES:
+            raise ValueError(f"Invalid LLM cost_status '{cost_status}'.")
+        row = LLMCallLog(
+            job_id=job_id,
+            project_id=project_id,
+            stage_name=stage_name,
+            provider=provider,
+            model=model,
+            operation=operation,
+            prompt_id=prompt_id,
+            prompt_version=prompt_version,
+            status=status,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            token_source=token_source,
+            estimated_cost_usd=estimated_cost_usd,
+            cost_status=cost_status,
+            latency_ms=latency_ms,
+            repair_attempts=repair_attempts,
+            error_classification=error_classification,
+            raw_payload_artifact_id=raw_payload_artifact_id,
+        )
+        db.add(row)
+        if job_id:
+            job = db.scalar(
+                select(GenerationJob).where(GenerationJob.id == job_id).with_for_update()
+            )
+            if job is not None:
+                if tokens_in:
+                    job.llm_tokens_in = int(job.llm_tokens_in or 0) + int(tokens_in)
+                if tokens_out:
+                    job.llm_tokens_out = int(job.llm_tokens_out or 0) + int(tokens_out)
+                if estimated_cost_usd:
+                    job.llm_cost_usd = round(float(job.llm_cost_usd or 0.0) + float(estimated_cost_usd), 8)
+        db.flush()
+        return row
+
+    @staticmethod
+    def get_job_usage_summary(db: Session, job_id: str) -> dict[str, Any]:
+        rows = list(
+            db.scalars(
+                select(LLMCallLog)
+                .where(LLMCallLog.job_id == job_id)
+                .order_by(LLMCallLog.created_at.asc())
+            ).all()
+        )
+        total_in = sum(int(r.tokens_in or 0) for r in rows)
+        total_out = sum(int(r.tokens_out or 0) for r in rows)
+        total_cost = round(sum(float(r.estimated_cost_usd or 0.0) for r in rows), 8)
+        return {
+            "job_id": job_id,
+            "call_count": len(rows),
+            "tokens_in": total_in,
+            "tokens_out": total_out,
+            "estimated_cost_usd": total_cost,
+            "has_unavailable_tokens": any(r.token_source == "unavailable" for r in rows),
+            "has_unavailable_costs": any(r.cost_status == "unavailable" for r in rows),
+            "calls": [
+                {
+                    "id": str(r.id),
+                    "stage_name": r.stage_name,
+                    "provider": r.provider,
+                    "model": r.model,
+                    "operation": r.operation,
+                    "prompt_id": r.prompt_id,
+                    "prompt_version": r.prompt_version,
+                    "status": r.status,
+                    "tokens_in": r.tokens_in,
+                    "tokens_out": r.tokens_out,
+                    "token_source": r.token_source,
+                    "estimated_cost_usd": r.estimated_cost_usd,
+                    "cost_status": r.cost_status,
+                    "latency_ms": r.latency_ms,
+                    "repair_attempts": r.repair_attempts,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in rows
+            ],
+        }

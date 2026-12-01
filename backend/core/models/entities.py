@@ -290,11 +290,13 @@ class FeatureCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "feature_candidates"
     __table_args__ = (
         CheckConstraint(
-            "task_type IN ('feature', 'behavior_change')",
+            "task_type IN ('feature', 'behavior_change', 'bug_fix', 'refactor')",
             name="ck_feature_candidates_task_type",
         ),
         CheckConstraint(
-            "novelty_status IN ('pending', 'novel', 'duplicate', 'rejected_bugfix')",
+            "novelty_status IN ('pending', 'verified_novel', 'rejected_existing_feature', "
+            "'rejected_duplicate', 'rejected_bug_fix', 'rejected_refactor_only', "
+            "'insufficient_evidence', 'needs_review', 'novel', 'duplicate', 'rejected_bugfix')",
             name="ck_feature_candidates_novelty",
         ),
         Index("ix_feature_candidates_job_id", "job_id"),
@@ -303,13 +305,27 @@ class FeatureCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     job_id: Mapped[str] = mapped_column(
         UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=False
     )
+    snapshot_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("repository_snapshots.id", ondelete="SET NULL"), nullable=True
+    )
+    candidate_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     target_subsystem: Mapped[str] = mapped_column(String(128), nullable=False)
     target_files_json: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
     proposal_summary: Mapped[str] = mapped_column(Text, nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    acceptance_criteria_outline_json: Mapped[list[str]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
     task_type: Mapped[str] = mapped_column(String(32), default="feature", nullable=False)
     novelty_status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
     novelty_evidence_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    verification_checks_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    score_breakdown_json: Mapped[dict[str, Any]] = mapped_column(
         JSONType, default=dict, nullable=False
     )
     rank_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
@@ -325,6 +341,10 @@ class FeatureCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class FeatureSpecification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "feature_specifications"
     __table_args__ = (
+        CheckConstraint(
+            "lint_status IN ('pending', 'passed', 'failed')",
+            name="ck_feature_specs_lint_status",
+        ),
         UniqueConstraint("candidate_id", "version", name="uq_spec_candidate_version"),
         Index("ix_feature_specs_candidate_id", "candidate_id"),
     )
@@ -336,12 +356,28 @@ class FeatureSpecification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     instruction_md_artifact_id: Mapped[Optional[str]] = mapped_column(
         UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
     )
+    spec_json_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
     leakage_check_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    lint_status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    lint_findings_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
     clarity_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    clarity_breakdown_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    repair_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    immutable_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    content_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     candidate: Mapped["FeatureCandidate"] = relationship(back_populates="specification")
     instruction_artifact: Mapped[Optional["Artifact"]] = relationship(
         foreign_keys=[instruction_md_artifact_id]
+    )
+    spec_json_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[spec_json_artifact_id]
     )
     reference_patches: Mapped[list["ReferencePatch"]] = relationship(
         back_populates="specification", cascade="all, delete-orphan"
@@ -510,9 +546,9 @@ class Artifact(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "artifacts"
     __table_args__ = (
         CheckConstraint(
-            "artifact_type IN ('repo_snapshot', 'analysis_report', 'feature_spec', "
+            "artifact_type IN ('repo_snapshot', 'repo_index', 'analysis_report', 'feature_spec', "
             "'reference_patch', 'test_suite', 'harbor_package', 'validation_log', "
-            "'quality_report', 'evidence_bundle', 'pipeline_export', 'other')",
+            "'quality_report', 'evidence_bundle', 'pipeline_export', 'llm_raw_output', 'other')",
             name="ck_artifacts_type",
         ),
         CheckConstraint(
@@ -693,3 +729,109 @@ class ExecutionRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_sec: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+
+
+class RepositoryIndex(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Snapshot-pinned repository static AST + doc + test-map + hybrid index metadata."""
+
+    __tablename__ = "repository_indexes"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('building', 'ready', 'incomplete', 'failed')",
+            name="ck_repo_indexes_status",
+        ),
+        UniqueConstraint(
+            "snapshot_id",
+            "parser_version",
+            "chunking_version",
+            name="uq_repo_index_snapshot_versions",
+        ),
+        Index("ix_repo_indexes_snapshot_id", "snapshot_id"),
+    )
+
+    snapshot_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("repository_snapshots.id", ondelete="CASCADE"), nullable=False
+    )
+    parser_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    chunking_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    embedding_provider: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    embedding_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    embedding_dimensions: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    embedding_complete: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="building", nullable=False)
+    file_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    symbol_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    doc_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    test_mapping_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    supported_languages_json: Mapped[list[str]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+    unsupported_files_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+    subsystems_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+    index_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    checksum_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    snapshot: Mapped["RepositorySnapshot"] = relationship()
+    index_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[index_artifact_id]
+    )
+
+
+class LLMCallLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Per-call LLM Gateway telemetry, token accounting, cost, and repair ledger."""
+
+    __tablename__ = "llm_call_logs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('success', 'repaired', 'failed', 'budget_exceeded', 'rate_limited')",
+            name="ck_llm_call_logs_status",
+        ),
+        CheckConstraint(
+            "token_source IN ('provider_reported', 'locally_estimated', 'unavailable')",
+            name="ck_llm_call_logs_token_source",
+        ),
+        CheckConstraint(
+            "cost_status IN ('computed', 'unavailable')",
+            name="ck_llm_call_logs_cost_status",
+        ),
+        Index("ix_llm_call_logs_job_id", "job_id"),
+        Index("ix_llm_call_logs_provider_model", "provider", "model"),
+    )
+
+    job_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="SET NULL"), nullable=True
+    )
+    project_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
+    )
+    stage_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    operation: Mapped[str] = mapped_column(String(64), default="chat", nullable=False)
+    prompt_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="success", nullable=False)
+    tokens_in: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    tokens_out: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    token_source: Mapped[str] = mapped_column(String(32), default="unavailable", nullable=False)
+    estimated_cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    cost_status: Mapped[str] = mapped_column(String(32), default="unavailable", nullable=False)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    repair_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_classification: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    raw_payload_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+
+    job: Mapped[Optional["GenerationJob"]] = relationship()
+    project: Mapped[Optional["Project"]] = relationship()
+    raw_payload_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[raw_payload_artifact_id]
+    )

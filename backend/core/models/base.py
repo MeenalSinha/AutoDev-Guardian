@@ -53,13 +53,31 @@ EXECUTION_RUN_STATUSES = (
     "infrastructure_error",
 )
 CLEANUP_STATUSES = ("pending", "cleaned", "orphan_cleaned", "cleanup_failed")
-CANDIDATE_TASK_TYPES = ("feature", "behavior_change")
-NOVELTY_STATUSES = ("pending", "novel", "duplicate", "rejected_bugfix")
+CANDIDATE_TASK_TYPES = ("feature", "behavior_change", "bug_fix", "refactor")
+NOVELTY_STATUSES = (
+    "pending",
+    "verified_novel",
+    "rejected_existing_feature",
+    "rejected_duplicate",
+    "rejected_bug_fix",
+    "rejected_refactor_only",
+    "insufficient_evidence",
+    "needs_review",
+    "novel",
+    "duplicate",
+    "rejected_bugfix",
+)
+REPO_INDEX_STATUSES = ("building", "ready", "incomplete", "failed")
+LLM_CALL_STATUSES = ("success", "repaired", "failed", "budget_exceeded", "rate_limited")
+LLM_TOKEN_SOURCES = ("provider_reported", "locally_estimated", "unavailable")
+LLM_COST_STATUSES = ("computed", "unavailable")
+SPEC_LINT_STATUSES = ("pending", "passed", "failed")
 VALIDATION_MODES = ("nop", "oracle", "mutation")
 VALIDATION_STATUSES = ("passed", "failed", "crashed")
 QUALITY_VERDICTS = ("accepted", "rejected")
 ARTIFACT_TYPES = (
     "repo_snapshot",
+    "repo_index",
     "analysis_report",
     "feature_spec",
     "reference_patch",
@@ -69,6 +87,7 @@ ARTIFACT_TYPES = (
     "quality_report",
     "evidence_bundle",
     "pipeline_export",
+    "llm_raw_output",
     "other",
 )
 RETENTION_POLICIES = ("retain", "ephemeral", "archived")

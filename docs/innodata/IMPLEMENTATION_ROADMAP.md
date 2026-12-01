@@ -64,45 +64,45 @@
 - **Security:** Remediated **SEC-02**, **THR-02**, **THR-05**; Bandit `api core worker services -ll` reports 0 Medium/High issues.
 - **Completion Gate:** **PASSED**.
 
-### Phase 7 — Language-Aware Repository Intelligence (AST + Test/Doc Indexing)
+### Phase 7 — Language-Aware Repository Intelligence (AST + Test/Doc Indexing) **[COMPLETED]**
 - **Objective:** Replace `SimpleVectorStore` with real AST symbol extraction, call/import graph mapping, and documentation/changelog indexing.
-- **Scope:** `backend/services/repo_intelligence.py`.
-- **Tasks:** Parse repository Python AST (classes, methods, decorators, signatures, docstrings); parse `docs/` and `CHANGES.md`; map `tests/` files to target source modules/symbols; build hybrid BM25 + embedding retrieval index persisted per `RepositorySnapshot`.
+- **Scope:** `backend/services/repo_intelligence/` (`adapters.py`, `symbol_graph.py`, `doc_indexer.py`, `test_mapper.py`, `retrieval.py`, `indexer.py`, `query.py`), `RepositoryIndex` ORM/migration `0003`.
+- **Tasks:** Parse repository Python AST (classes, methods, decorators, signatures, docstrings); parse `docs/` and `CHANGES.rst`; map `tests/` files to target source modules/symbols; build hybrid BM25 + optional embedding retrieval index persisted per `RepositorySnapshot`.
 - **Dependencies:** Phase 5.
-- **Deliverables:** `RepoIntelligenceService`, `SymbolGraph`, `TestSourceMap`.
-- **Testing:** Unit tests on Click `8.5.1` verifying accurate extraction of `Command`, `Group`, `Option`, `HelpFormatter`, `ShellComplete`, and test-file mappings.
-- **Security:** Pure AST/text parsing—never imports or executes target repo Python modules on the worker host.
-- **Completion Gate:** Complete indexed symbol + doc + test map generated deterministically for Click `8.5.1`.
+- **Deliverables:** `RepositoryIntelligenceService`, `RepoIntelligenceQuery`, `SymbolGraph`, `TestSourceMapper`, Stage 5 handler, `/api/jobs/{id}/repository-index*`, `PHASE_7_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase7_repo_intelligence.py` (`5 passed`) verifying accurate extraction of `Command`, `Group`, `Option`, `PowerShellComplete`, doc/changelog indexing, test-file mappings, and untrusted repo file safety.
+- **Security:** Pure AST/text parsing—never imports, executes, or adds target repo files to `sys.path` on the worker host.
+- **Completion Gate:** **PASSED**.
 
-### Phase 8 — Provider-Independent AI Gateway, Structured Output Validation & Cost Tracking
+### Phase 8 — Provider-Independent AI Gateway, Structured Output Validation & Cost Tracking **[COMPLETED]**
 - **Objective:** Replace `mistral_client.py` with a configurable, schema-enforcing `LLMGateway` supporting multiple providers and strict error handling.
-- **Scope:** `backend/services/llm_gateway.py`, prompt templates.
-- **Tasks:** Implement provider adapters (Gemini, OpenAI, Anthropic, Ollama, OpenAI-compatible); enforce Pydantic v2 JSON schema parsing with repair retries; wrap untrusted repo snippets in explicit anti-injection delimiters; track input/output tokens and USD cost per `GenerationJob` against `LLM_MAX_COST_USD_PER_JOB`.
+- **Scope:** `backend/services/llm/` (`gateway.py`, `providers.py`, `prompts.py`, `accounting.py`, `rate_limiter.py`, `security.py`), YAML prompt templates, `config/llm_pricing.yaml`, `LLMCallLog`.
+- **Tasks:** Implement 5 provider adapters (`openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible`); enforce Pydantic v2 JSON schema parsing with bounded repair retries; wrap untrusted repo snippets in `<untrusted_repo_content>` anti-injection delimiters; track input/output tokens and USD cost per `GenerationJob` against `AI_MAX_COST_USD_PER_JOB`.
 - **Dependencies:** Phases 1, 2.
-- **Deliverables:** `LLMGateway`, structured response models, token/cost ledger integration.
-- **Testing:** Unit tests with recorded HTTP fixtures testing schema rejection, retry exhaustion failure (no silent demo fallback), and cost-cap enforcement.
-- **Security:** Remediates **SEC-05**, **THR-01** (prompt-injection delimiters).
-- **Completion Gate:** Zero silent mock fallbacks; strict schema failure and budget enforcement verified.
+- **Deliverables:** `LLMGateway`, structured response enforcement, token/cost ledger integration, `/api/jobs/{id}/llm-usage`, `PHASE_8_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase8_llm_gateway.py` (`5 passed`) with recorded HTTP fixtures across all 5 adapters, schema repair, failure artifact persistence, prompt-injection defense, and concurrent budget cap enforcement.
+- **Security:** Remediates **SEC-05**, **THR-01** (prompt-injection delimiters) and eliminates silent demo fallback.
+- **Completion Gate:** **PASSED**.
 
-### Phase 9 — Feature Opportunity Discovery & Multi-Stage Novelty Verification
+### Phase 9 — Feature Opportunity Discovery & Multi-Stage Novelty Verification **[COMPLETED]**
 - **Objective:** Autonomously propose non-bug-fix feature opportunities across distinct repo subsystems and prove they do not already exist upstream.
-- **Scope:** `backend/services/discovery_service.py`, `backend/services/novelty_verifier.py`.
-- **Tasks:** Prompt `LLMGateway` with `RepoIntelligence` subsystem summaries to generate oversampled candidates (`>=8` for `5` targets); reject bug-fix/refactor-only candidates; run deterministic `NoveltyVerifier` checking symbol index, CLI option names, `CHANGES.md`, and recent upstream commits (`main` diff post-`base_commit`).
+- **Scope:** `backend/services/discovery_service.py`, `backend/services/novelty_verifier.py`, Stages 6 & 7 handlers, `/api/jobs/{id}/candidates*`.
+- **Tasks:** Prompt `LLMGateway` with `RepoIntelligenceQuery` subsystem summaries to generate oversampled candidates (`>=8` for `5` targets); deterministically reject bug-fix/refactor-only candidates; run deterministic `NoveltyVerifier` checking symbol index, inherited class parameters, CLI option names, `CHANGES.rst`/docs, and read-only upstream commits post-`base_commit`.
 - **Dependencies:** Phases 7, 8.
-- **Deliverables:** `DiscoveryService`, `NoveltyVerifier`, persisted `FeatureCandidate` records.
-- **Testing:** Negative tests confirming existing Click `8.5.1` features (e.g., `PowerShellComplete`, `custom_version_option`, `Argument(help=...)`) and bug fixes are rejected.
-- **Security:** Untrusted repo content isolated in data blocks (`THR-01`).
-- **Completion Gate:** Produces >=5 verified novel feature candidates spanning distinct Click subsystems.
+- **Deliverables:** `DiscoveryService`, `NoveltyVerifier`, persisted `FeatureCandidate` records, `PHASE_9_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase9_discovery.py` + `test_phase9_novelty.py` confirming existing Click `8.5.1` features (`PowerShellComplete`, `custom_version_option`, `Argument(help=...)`), duplicates, bug fixes, refactors, and post-baseline commits are rejected while selecting 5 diverse `verified_novel` tasks.
+- **Security:** Untrusted repo content isolated in data blocks (`THR-01`); read-only `git` subprocess inspections never mutate baseline checkout.
+- **Completion Gate:** **PASSED**.
 
-### Phase 10 — Feature Specification (`instruction.md`) Generation & Quality Gates
+### Phase 10 — Feature Specification (`instruction.md`) Generation & Quality Gates **[COMPLETED]**
 - **Objective:** Generate clear, self-contained, non-leaking `instruction.md` specifications matching target repository idioms.
-- **Scope:** `backend/services/spec_generator.py`, `backend/services/spec_linter.py`.
-- **Tasks:** Generate behavioral specification (public API signatures, edge cases, CLI/exception semantics, backward compatibility); implement deterministic anti-leakage linter blocking internal test names, patch code snippets, or Harbor paths; compute clarity checklist score.
+- **Scope:** `backend/services/spec_generator.py`, `backend/services/spec_linter.py`, Stage 8 handler, `/api/jobs/{id}/specifications*`.
+- **Tasks:** Generate behavioral specification (public API signatures, edge cases, CLI/exception semantics, backward compatibility); implement deterministic anti-leakage linter blocking internal test names, patch code snippets, or Harbor paths; compute clarity checklist score; bind immutable locked versions & SHA-256 hashes.
 - **Dependencies:** Phases 8, 9.
-- **Deliverables:** `SpecGenerator`, `SpecLinter`, versioned `FeatureSpecification` artifacts.
-- **Testing:** Linter unit tests rejecting specs containing diff hunks, `test_*.py` filenames, or `/logs/verifier` references.
+- **Deliverables:** `SpecGenerator`, `SpecLinter`, versioned `FeatureSpecification` artifacts, `PHASE_10_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase10_spec_linter.py` + `test_phase10_spec_generator.py` (`4 passed`) rejecting specs with diff hunks, `test_*.py` / `pytest`, or `/logs/verifier`, verifying bounded repair tracking, and failing Stage 8 cleanly when leakage persists.
 - **Security:** Enforces **TB-4** (anti-leakage boundary).
-- **Completion Gate:** Generated `instruction.md` files pass clarity and zero-leakage gates.
+- **Completion Gate:** **PASSED**.
 
 ### Phase 11 — Reference Patch (`solution/`) Generation & Patch Verification
 - **Objective:** Generate clean unified `git diff` reference implementations against `base_commit` and verify applicability, syntax, and static safety.

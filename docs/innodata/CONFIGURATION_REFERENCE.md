@@ -124,6 +124,49 @@ This document describes all centralized configuration settings validated by `bac
 | `RUNNER_TMPFS_SIZE` | Size cap on `/tmp` tmpfs | Optional | `str` | `128m` | Prevents tmpfs memory exhaustion. | No |
 | `RUNNER_MAX_OUTPUT_BYTES` | Captured stdout/stderr cap | Optional | `int` | `2097152` (2 MiB) | Truncates oversized logs safely. | No |
 
+### Repository Intelligence (Phase 7)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `REPO_INTEL_PARSER_VERSION` (`RTF_REPO_INTEL_PARSER_VERSION`) | Static parser cache key | Optional | `str` | `ast-py-1.0.0` | Invalidates stale cached indexes automatically. | No |
+| `REPO_INTEL_CHUNKING_VERSION` (`RTF_REPO_INTEL_CHUNKING_VERSION`) | Retrieval chunking schema key | Optional | `str` | `chunk-1.0.0` | Drives deterministic index rebuilds on bump. | No |
+| `REPO_INTEL_MAX_FILE_BYTES` (`RTF_REPO_INTEL_MAX_FILE_BYTES`) | Max single file parsed (bytes) | Optional | `int` | `524288` (512 KiB) | `1024 <= val <= 10485760`. | No |
+| `REPO_INTEL_CHUNK_MAX_CHARS` / `REPO_INTEL_CHUNK_OVERLAP_CHARS` | Chunk size & overlap window | Optional | `int` | `1800` / `200` | `400..16000` / `0..4000`. | No |
+| `REPO_INTEL_BM25_K1` / `REPO_INTEL_BM25_B` | BM25 lexical scoring constants | Optional | `float` | `1.5` / `0.75` | Configurable retrieval tuning parameters. | No |
+| `REPO_INTEL_LEXICAL_WEIGHT` / `REPO_INTEL_DENSE_WEIGHT` | Hybrid fusion weights | Optional | `float` | `0.65` / `0.35` | Blended when dense embeddings are configured. | No |
+| `REPO_INTEL_IGNORED_DIRS` (`RTF_REPO_INTEL_IGNORED_DIRS`) | Excluded workspace directories | Optional | `list[str]` (CSV/JSON) | `.git,__pycache__,.pytest_cache,...` | Skips build/VCS artifacts during traversal. | No |
+| `REPO_INTEL_EMBEDDING_PROVIDER` / `REPO_INTEL_EMBEDDING_MODEL` | Dense embedding adapter & model | Optional | `str` | `none` / `""` | Zero fake/random embeddings when `none`. | No |
+| `REPO_INTEL_EMBEDDING_BATCH_SIZE` / `REPO_INTEL_EMBEDDING_DIMENSIONS` | Embedding batching & dim hint | Optional | `int` | `32` / `0` | Batch cap & optional fixed vector dimension. | No |
+
+### AI Gateway Controls (Phase 8)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `LLM_PRICING_PATH` (`RTF_LLM_PRICING_PATH`) | Model pricing YAML path | Optional | `Path` | `<repo_root>/config/llm_pricing.yaml` | Marks unpriced models `cost_status="unavailable"`. | No |
+| `LLM_PROMPTS_DIR` (`RTF_LLM_PROMPTS_DIR`) | External YAML prompts directory | Optional | `Path` | `<repo_root>/backend/services/llm/prompts` | Loads versioned `{id}_v*.yaml` templates. | No |
+| `LLM_MAX_CONCURRENT_CALLS` (`RTF_LLM_MAX_CONCURRENT_CALLS`) | Per-worker in-flight concurrency | Optional | `int` | `4` | `1 <= val <= 128`. | No |
+| `LLM_RATE_LIMIT_RPM` / `LLM_RATE_LIMIT_TPM` | Distributed rate limit caps | Optional | `int` | `60` / `200000` | Backed by Redis sliding windows or local limiter. | No |
+| `LLM_MAX_REPAIR_ATTEMPTS` (`RTF_LLM_MAX_REPAIR_ATTEMPTS`) | Structured schema repair cap | Optional | `int` | `2` | `0 <= val <= 5`; raises `LLMValidationError` thereafter. | No |
+| `LLM_RETRY_BASE_DELAY_SEC` / `LLM_RETRY_MAX_DELAY_SEC` | Exponential backoff bounds | Optional | `float` | `0.25` / `8.0` | Respects HTTP `Retry-After` up to cap. | No |
+| `LLM_OPENAI_BASE_URL` / `LLM_ANTHROPIC_BASE_URL` / `LLM_GEMINI_BASE_URL` | Provider base URL defaults | Optional | `str` | Official v1/v1beta URLs | Overridden globally by `AI_ENDPOINT` when set. | No |
+
+### Feature Discovery & Novelty Verification (Phase 9)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `DISCOVERY_TARGET_TASK_COUNT` | Required final selected tasks | Optional | `int` | `5` | `5 <= val <= 20`. | No |
+| `DISCOVERY_CANDIDATE_OVERSAMPLE_COUNT` / `DISCOVERY_MIN_CANDIDATES` | Oversampling batch targets | Optional | `int` | `10` / `8` | `5..30` / `5..25`. | No |
+| `DISCOVERY_MAX_SUBSYSTEMS_PER_PROMPT` / `DISCOVERY_MAX_RETRIEVED_CHUNKS` | Discovery context budget | Optional | `int` | `12` / `24` | Bounds prompt token size safely. | No |
+| `DISCOVERY_WEIGHT_*` (`UTILITY`, `NOVELTY`, `TESTABILITY`, `FEASIBILITY`, `DIVERSITY`) | 5-factor rubric weights | Optional | `float` | `0.25, 0.25, 0.20, 0.15, 0.15` | Drives deterministic explainable ranking. | No |
+| `NOVELTY_DUPLICATE_SIMILARITY_THRESHOLD` | Pairwise dedup threshold | Optional | `float` | `0.68` | `0.2 <= val <= 0.99`. | No |
+| `NOVELTY_UPSTREAM_POST_BASELINE_CHECK` / `NOVELTY_MAX_UPSTREAM_COMMITS_SCAN` | Post-baseline git history scan | Optional | `bool` / `int` | `true` / `200` | Read-only `git log` / `git show` inspection only. | No |
+
+### Feature Specification & Anti-Leakage Linter (Phase 10)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `SPEC_MIN_CLARITY_SCORE` | Minimum clarity acceptance score | Optional | `float` | `0.70` | `0.1 <= val <= 1.0`. | No |
+| `SPEC_MAX_REPAIR_ATTEMPTS` | Spec linter repair loop limit | Optional | `int` | `2` | `0 <= val <= 5`. | No |
+| `SPEC_MIN_ACCEPTANCE_CRITERIA` / `SPEC_MIN_EDGE_CASES` | Minimum structural item counts | Optional | `int` | `3` / `2` | Prevents vague under-specified tasks. | No |
+| `SPEC_MAX_INSTRUCTION_CHARS` | Max rendered `instruction.md` size | Optional | `int` | `24000` | `1000 <= val <= 100000`. | No |
+| `SPEC_FORBIDDEN_PATH_MARKERS` | Blocked Harbor/verifier markers | Optional | `list[str]` (CSV/JSON) | `/logs/verifier,reward.txt,fail_to_pass.json,...` | Triggers `LEAK_VERIFIER_INTERNALS` finding. | No |
+
 ### Observability
 | Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
 |---|---|---|---|---|---|---|

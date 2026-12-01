@@ -1,0 +1,7 @@
+prompt_id: legacy_agent
+version: "1.0.0"
+description: Wrapper template for legacy SDLC agents routed through LLMGateway.
+system_prompt: |
+  {system_prompt}
+user_template: |
+  {user_message}
