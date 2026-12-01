@@ -6,6 +6,7 @@ import os
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.artifacts import ArtifactStore
@@ -17,6 +18,7 @@ from services.repo_intelligence.adapters import (
 )
 from services.repo_intelligence.doc_indexer import index_documentation_files
 from services.repo_intelligence.models import (
+    ParseDiagnostic,
     RepositoryIntelligenceSnapshot,
     UnsupportedFileRecord,
 )
@@ -131,7 +133,10 @@ class RepositoryIntelligenceService:
         seen_languages: set[str] = set()
 
         scanned = 0
+        truncated_at_limit = False
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            if truncated_at_limit:
+                break
             dirnames[:] = sorted(
                 d
                 for d in dirnames
@@ -139,6 +144,14 @@ class RepositoryIntelligenceService:
             )
             for fname in sorted(filenames):
                 if scanned >= max_repo_files:
+                    truncated_at_limit = True
+                    unsupported_files.append(
+                        UnsupportedFileRecord(
+                            file_path="<repository>",
+                            extension="",
+                            reason=f"Repository scan truncated at configured max_repo_files={max_repo_files}.",
+                        )
+                    )
                     break
                 full_path = Path(dirpath) / fname
                 if full_path.is_symlink():
@@ -193,7 +206,18 @@ class RepositoryIntelligenceService:
                             )
                         )
                         continue
-                    text = raw_bytes.decode("utf-8", errors="replace")
+                    try:
+                        text = raw_bytes.decode("utf-8", errors="strict")
+                    except UnicodeDecodeError as ude:
+                        diagnostics.append(
+                            ParseDiagnostic(
+                                file_path=rel_posix,
+                                language=adapter.language if adapter else "text",
+                                line_number=1,
+                                error=f"Invalid UTF-8 byte sequence at offset {ude.start}; decoded with replacement characters.",
+                            )
+                        )
+                        text = raw_bytes.decode("utf-8", errors="replace")
                 except OSError as exc:
                     unsupported_files.append(
                         UnsupportedFileRecord(
@@ -298,29 +322,42 @@ class RepositoryIntelligenceService:
                 project_id=project_id,
                 job_id=job_id,
             )
-            row = RepositoryIndexRepository.upsert(
-                db,
-                snapshot_id=snapshot_id,
-                parser_version=parser_ver,
-                chunking_version=chunk_ver,
-                status=snapshot.status,
-                embedding_provider=snapshot.embedding_provider,
-                embedding_model=snapshot.embedding_model or None,
-                embedding_dimensions=snapshot.embedding_dimensions,
-                embedding_complete=snapshot.embedding_complete,
-                file_count=snapshot.file_count,
-                symbol_count=len(snapshot.symbols),
-                doc_count=len(snapshot.docs),
-                chunk_count=len(snapshot.chunks),
-                test_mapping_count=len(snapshot.test_mappings),
-                supported_languages_json=snapshot.supported_languages,
-                unsupported_files_json=[u.model_dump() for u in snapshot.unsupported_files],
-                subsystems_json=[s.model_dump() for s in snapshot.subsystems],
-                index_artifact_id=str(stored.id),
-                checksum_sha256=snapshot.checksum_sha256,
-            )
-            snapshot.index_id = str(row.id)
-            db.flush()
+            try:
+                with db.begin_nested():
+                    row = RepositoryIndexRepository.upsert(
+                        db,
+                        snapshot_id=snapshot_id,
+                        parser_version=parser_ver,
+                        chunking_version=chunk_ver,
+                        status=snapshot.status,
+                        embedding_provider=snapshot.embedding_provider,
+                        embedding_model=snapshot.embedding_model or None,
+                        embedding_dimensions=snapshot.embedding_dimensions,
+                        embedding_complete=snapshot.embedding_complete,
+                        file_count=snapshot.file_count,
+                        symbol_count=len(snapshot.symbols),
+                        doc_count=len(snapshot.docs),
+                        chunk_count=len(snapshot.chunks),
+                        test_mapping_count=len(snapshot.test_mappings),
+                        supported_languages_json=snapshot.supported_languages,
+                        unsupported_files_json=[u.model_dump() for u in snapshot.unsupported_files],
+                        subsystems_json=[s.model_dump() for s in snapshot.subsystems],
+                        index_artifact_id=str(stored.id),
+                        checksum_sha256=snapshot.checksum_sha256,
+                    )
+                    snapshot.index_id = str(row.id)
+                    db.flush()
+            except IntegrityError:
+                existing_snap = self.load_cached_index(
+                    db=db,
+                    snapshot_id=snapshot_id,
+                    owner_id=owner_id,
+                    parser_version=parser_ver,
+                    chunking_version=chunk_ver,
+                )
+                if existing_snap is not None:
+                    return existing_snap
+                raise
 
         return snapshot
 

@@ -510,6 +510,53 @@ class PythonASTAdapter(LanguageAdapter):
                                 parent_symbol_id=parent_symbol_id,
                             )
                         )
+            elif isinstance(node, ast.If):
+                for sub_nodes in (node.body, node.orelse):
+                    if sub_nodes:
+                        self._walk_body(
+                            nodes=sub_nodes,
+                            parent_qualname=parent_qualname,
+                            parent_symbol_id=parent_symbol_id,
+                            in_class=in_class,
+                            module_name=module_name,
+                            subsystem=subsystem,
+                            file_path=file_path,
+                            is_test=is_test,
+                            is_pkg_init=is_pkg_init,
+                            export_set=export_set,
+                            result=result,
+                        )
+            elif isinstance(node, ast.Try):
+                sub_groups = [node.body, node.orelse, node.finalbody] + [h.body for h in node.handlers]
+                for sub_nodes in sub_groups:
+                    if sub_nodes:
+                        self._walk_body(
+                            nodes=sub_nodes,
+                            parent_qualname=parent_qualname,
+                            parent_symbol_id=parent_symbol_id,
+                            in_class=in_class,
+                            module_name=module_name,
+                            subsystem=subsystem,
+                            file_path=file_path,
+                            is_test=is_test,
+                            is_pkg_init=is_pkg_init,
+                            export_set=export_set,
+                            result=result,
+                        )
+            elif isinstance(node, (ast.With, ast.AsyncWith)) and node.body:
+                self._walk_body(
+                    nodes=node.body,
+                    parent_qualname=parent_qualname,
+                    parent_symbol_id=parent_symbol_id,
+                    in_class=in_class,
+                    module_name=module_name,
+                    subsystem=subsystem,
+                    file_path=file_path,
+                    is_test=is_test,
+                    is_pkg_init=is_pkg_init,
+                    export_set=export_set,
+                    result=result,
+                )
 
     def _collect_calls(
         self,

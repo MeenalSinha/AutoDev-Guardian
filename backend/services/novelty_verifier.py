@@ -393,10 +393,11 @@ class NoveltyVerifier:
                             "similarity": f"{kw_sim:.2f}",
                         }
                     )
+            git_failed = git_check_status.startswith("error:") or git_check_status.startswith("git_exit_")
             checks["post_baseline_upstream_git"] = {
                 "status": git_check_status,
                 "commits_scanned": len(upstream_commits),
-                "passed": len(git_matches) == 0,
+                "passed": (len(git_matches) == 0) and (not git_failed),
                 "matches": git_matches[:5],
             }
 
@@ -410,6 +411,20 @@ class NoveltyVerifier:
                         "existing_matches": existing_matches[:10],
                         "doc_matches": doc_hits_evidence[:10],
                         "upstream_git_matches": git_matches[:5],
+                    },
+                    verification_checks_json=checks,
+                    selected_for_generation=False,
+                )
+                continue
+
+            if git_failed:
+                TaskRepository.update_candidate_novelty(
+                    db,
+                    cand.id,
+                    novelty_status=NEEDS_REVIEW,
+                    novelty_evidence_json={
+                        **ev_meta,
+                        "rejection_reason": f"Upstream git history verification failed ({git_check_status}); cannot certify post-baseline novelty.",
                     },
                     verification_checks_json=checks,
                     selected_for_generation=False,

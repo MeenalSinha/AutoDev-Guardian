@@ -122,6 +122,7 @@ class LLMGateway:
             endpoint=resolved_endpoint,
             api_key=self._api_key,
             timeout_sec=self.settings.ai_timeout_sec,
+            max_response_bytes=self.settings.llm_max_response_bytes,
             transport=transport,
         )
         self._sleep = sleep_fn

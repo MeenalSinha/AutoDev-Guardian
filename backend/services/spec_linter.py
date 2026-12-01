@@ -23,9 +23,20 @@ _TEST_CODE_RE = re.compile(
     r"^\s*import\s+pytest\b|"
     r"^\s*from\s+pytest\s+import\b|"
     r"@pytest\.mark\.|"
-    r"\btests?/[a-zA-Z0-9_./-]*test_[a-zA-Z0-9_]+\.py\b|"
-    r"\btest_[a-zA-Z0-9_]+\.py::test_[a-zA-Z0-9_]+)",
+    r"\btests?[/\\][a-zA-Z0-9_./\\-]*test_[a-zA-Z0-9_]+\.py\b|"
+    r"\btest_[a-zA-Z0-9_]+\.py(?:::[a-zA-Z0-9_]+)?\b|"
+    r"\b[a-zA-Z0-9_]+_test\.py(?:::[a-zA-Z0-9_]+)?\b)",
     re.MULTILINE,
+)
+
+# Prompt-injection markers echoed from untrusted repository context
+_PROMPT_INJECTION_LEAK_RE = re.compile(
+    r"(?:<\s*/?\s*untrusted_repo_content\b|"
+    r"\[ESCAPED_MARKER:|"
+    r"<\s*/?\s*system\s*>|"
+    r"###\s*(?:SYSTEM|INSTRUCTION)\s*:|"
+    r"\bignore\s+(?:all\s+)?previous\s+instructions\b)",
+    re.IGNORECASE,
 )
 
 # Patch / unified diff leakage patterns
@@ -199,6 +210,18 @@ class SpecLinter:
                     severity="error",
                     message="Specification leaks internal storage paths or job UUID directories.",
                     evidence=m_int.group(0)[:120],
+                )
+            )
+
+        m_inj = _PROMPT_INJECTION_LEAK_RE.search(instruction_md)
+        if m_inj:
+            leakage_failed = True
+            findings.append(
+                LintFinding(
+                    rule_id="LEAK_PROMPT_INJECTION",
+                    severity="error",
+                    message="Specification echoes untrusted prompt-injection markers or system directives.",
+                    evidence=m_inj.group(0)[:120],
                 )
             )
 

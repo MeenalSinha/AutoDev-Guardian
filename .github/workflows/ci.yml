@@ -76,6 +76,7 @@ jobs:
             tests/test_phase10_spec_linter.py \
             tests/test_phase10_spec_generator.py \
             tests/test_phase7_10_e2e_click.py \
+            tests/test_phase7_10_stress_audit.py \
             tests/test_offline.py \
             -v --tb=short
 

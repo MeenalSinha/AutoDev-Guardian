@@ -31,11 +31,11 @@ See machine-readable metrics in [`PHASE_7_10_TEST_RESULTS.json`](./PHASE_7_10_TE
 
 | Verification Suite | Result |
 |---|---|
-| Phases 1–4, Audit, Offline & Authenticated API (SQLite) | **134 passed, 4 deselected** (`193.05s`) |
-| Phases 5–6 Git Acquisition, Docker `ExecutionRunner` & Stages 1–4 E2E | **11 passed** (`105.03s`) |
-| Phases 7–10 Modules & Full Click `8.5.1` Stages 5–8 Coordinator E2E (`not postgresql`) | **18 passed, 1 deselected** (`132.31s`) |
-| Live PostgreSQL 16 (`test_phase2_persistence`, `test_phase1_3_audit`) | **2 passed, 18 deselected** (`6.65s`) |
-| Live Redis 7 + PostgreSQL 16 + Celery Worker (`test_phase4_orchestration`) | **1 passed, 6 deselected** (`68.73s`) |
-| Live PostgreSQL 16 + Alembic `0003` (`downgrade base`/`upgrade head`/`check`) + Redis 7 + Docker Stages 1–8 E2E | **1 passed, 1 deselected** (`17.35s`) |
+| Phases 1–4, Audit, Offline & Authenticated API (SQLite) | **134 passed, 4 deselected** (`197.30s`) |
+| Phases 5–6 Git Acquisition, Docker `ExecutionRunner` & Stages 1–4 E2E | **11 passed** (`105.36s`) |
+| Phases 7–10 Modules, Stress Suite & Click `8.5.1` Stages 5–8 Coordinator E2E (`not postgresql`) | **22 passed, 1 deselected** (`141.37s`) |
+| Live PostgreSQL 16 (`test_phase2_persistence`, `test_phase1_3_audit`) | **2 passed, 18 deselected** (`7.24s`) |
+| Live Redis 7 + PostgreSQL 16 + Celery Worker (`test_phase4_orchestration`) | **1 passed, 6 deselected** (`72.33s`) |
+| Live PostgreSQL 16 + Alembic `0003` (`upgrade head`/`check`) + Redis 7 + Docker Stages 1–8 E2E | **1 passed, 1 deselected** (`21.56s`) |
 | Static Checks (`compileall`, `bandit -r api core worker services -ll`) | **Exit `0`** (`0` Medium/High findings) |
-| Frontend (`npx vitest run` & `npx vite build`) | **6 passed** (`12.59s`), `639` modules built (`3.37s`) |
+| Frontend (`npx vitest run` & `npx vite build`) | **6 passed** (`3.46s`), `639` modules built (`2.97s`) |

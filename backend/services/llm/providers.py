@@ -93,12 +93,14 @@ class ProviderAdapter(ABC):
         endpoint: Optional[str],
         api_key: Optional[str],
         timeout_sec: float,
+        max_response_bytes: int = 2_097_152,
         transport: Optional[httpx.BaseTransport] = None,
     ) -> None:
         self.model = (model or "").strip()
         self.endpoint = (endpoint or "").strip().rstrip("/")
         self.api_key = api_key
         self.timeout_sec = float(timeout_sec)
+        self.max_response_bytes = int(max_response_bytes)
         self._transport = transport
 
     def _client(self) -> httpx.Client:
@@ -128,6 +130,11 @@ class ProviderAdapter(ABC):
             ) from exc
 
         _raise_for_http_status(resp, provider=self.provider_name, secrets_to_mask=secrets)
+        if len(resp.content) > self.max_response_bytes:
+            raise LLMGatewayError(
+                f"{self.provider_name} response exceeded max allowed size "
+                f"({len(resp.content)} > {self.max_response_bytes} bytes)."
+            )
         try:
             data = resp.json()
         except ValueError as exc:
@@ -623,6 +630,7 @@ def build_provider_adapter(
     endpoint: Optional[str],
     api_key: Optional[str],
     timeout_sec: float,
+    max_response_bytes: int = 2_097_152,
     transport: Optional[httpx.BaseTransport] = None,
 ) -> ProviderAdapter:
     name = (provider or "").lower().strip()
@@ -631,6 +639,7 @@ def build_provider_adapter(
         endpoint=endpoint,
         api_key=api_key,
         timeout_sec=timeout_sec,
+        max_response_bytes=max_response_bytes,
         transport=transport,
     )
     if name == "openai":

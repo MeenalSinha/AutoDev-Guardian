@@ -4,7 +4,7 @@ Tasks, Artifacts, and Admin Management).
 """
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -887,10 +887,10 @@ def get_job_repository_index(
 @forge_router.get("/jobs/{job_id}/repository-index/search")
 def search_job_repository_index(
     job_id: str,
-    q: str,
     request: Request,
-    top_k: int = 10,
-    subsystem: Optional[str] = None,
+    q: str = Query(..., min_length=1, max_length=1000),
+    top_k: int = Query(default=10, ge=1, le=50),
+    subsystem: Optional[str] = Query(default=None, max_length=128),
     current_user: UserPublic = Depends(require_active_user),
     db: Session = Depends(get_db_session),
 ):
@@ -977,6 +977,8 @@ def list_job_candidates(
     job_id: str,
     request: Request,
     novelty_status: Optional[str] = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: UserPublic = Depends(require_active_user),
     db: Session = Depends(get_db_session),
 ):
@@ -984,10 +986,15 @@ def list_job_candidates(
     rows = TaskRepository.list_candidates_for_job(db, job_id)
     if novelty_status:
         rows = [r for r in rows if r.novelty_status == novelty_status]
+    total = len(rows)
+    sliced = rows[offset : offset + limit]
     return {
         "job_id": job_id,
-        "count": len(rows),
-        "candidates": [_serialize_candidate(r) for r in rows],
+        "count": len(sliced),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "candidates": [_serialize_candidate(r) for r in sliced],
     }
 
 
@@ -1032,15 +1039,22 @@ def _serialize_specification(s) -> dict[str, Any]:
 def list_job_specifications(
     job_id: str,
     request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: UserPublic = Depends(require_active_user),
     db: Session = Depends(get_db_session),
 ):
     authorize_job(db, job_id=job_id, actor=current_user, request=request)
     rows = TaskRepository.list_specifications_for_job(db, job_id)
+    total = len(rows)
+    sliced = rows[offset : offset + limit]
     return {
         "job_id": job_id,
-        "count": len(rows),
-        "specifications": [_serialize_specification(r) for r in rows],
+        "count": len(sliced),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "specifications": [_serialize_specification(r) for r in sliced],
     }
 
 
