@@ -1,9 +1,9 @@
 """
-Vector Database (RAG) - FAISS-backed store for code, docs, and past MRs.
-Falls back to a keyword-overlap in-memory store if FAISS is unavailable.
+Legacy In-Memory Vector Store (Deprecated for Benchmark Indexing).
 
-Bug fix: store_* methods now copy the metadata dict before mutating it,
-preventing caller aliasing issues.
+Note (Phase 7/8): Repository code indexing & retrieval now use the snapshot-pinned
+`services.repo_intelligence` BM25 + `GatewayEmbeddingClient` hybrid retriever instead
+of eager `faiss` native bindings. Preserved cleanly for legacy `/api/rag` routes.
 """
 import copy
 import hashlib
@@ -11,12 +11,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-try:
-    import faiss
-    import numpy as np
-    FAISS_AVAILABLE = True
-except ImportError:
-    FAISS_AVAILABLE = False
+FAISS_AVAILABLE = False
 
 
 def _now() -> str:

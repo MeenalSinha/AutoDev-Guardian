@@ -40,11 +40,16 @@ from core.repositories import (
     AuditLogRepository,
     JobLogRepository,
     JobRepository,
+    LLMCallLogRepository,
     OutboxRepository,
     ProjectRepository,
+    RepositoryIndexRepository,
     RepositoryRegistry,
+    TaskRepository,
     UserRepository,
 )
+from services.repo_intelligence.indexer import RepositoryIntelligenceService
+from services.repo_intelligence.query import RepoIntelligenceQuery
 from worker.cancellation import signal_redis_cancellation
 from worker.celery_app import get_worker_health
 from worker.dag import STAGE_BY_ID, ordered_stage_ids
@@ -801,4 +806,267 @@ def admin_list_audit_logs(
             }
             for r in rows
         ]
+    }
+
+
+# ── Phase 7 Repository Intelligence Query Endpoints ───────────────────────────
+
+def _load_job_repo_query(
+    db: Session,
+    *,
+    job_id: str,
+    actor_id: str,
+    settings: Settings,
+) -> RepoIntelligenceQuery:
+    job = JobRepository.get(db, job_id)
+    if not job or not job.snapshot_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Job does not have an indexed snapshot yet.",
+        )
+    svc = RepositoryIntelligenceService(settings=settings)
+    snap = svc.load_cached_index(db=db, snapshot_id=str(job.snapshot_id), owner_id=actor_id)
+    if snap is None:
+        idx = RepositoryIndexRepository.get_latest_for_snapshot(db, str(job.snapshot_id))
+        if idx is None or not idx.index_artifact_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Repository intelligence index not built for this job.",
+            )
+        snap = svc.load_cached_index(
+            db=db,
+            snapshot_id=str(job.snapshot_id),
+            owner_id=actor_id,
+            parser_version=idx.parser_version,
+            chunking_version=idx.chunking_version,
+        )
+    if snap is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Repository intelligence artifact unavailable.",
+        )
+    return RepoIntelligenceQuery(snap, settings=settings)
+
+
+@forge_router.get("/jobs/{job_id}/repository-index")
+def get_job_repository_index(
+    job_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    job = authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    if not job.snapshot_id:
+        raise HTTPException(status_code=404, detail="Job has no snapshot yet.")
+    row = RepositoryIndexRepository.get_latest_for_snapshot(db, str(job.snapshot_id))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Repository index not found.")
+    return {
+        "index_id": str(row.id),
+        "snapshot_id": str(row.snapshot_id),
+        "parser_version": row.parser_version,
+        "chunking_version": row.chunking_version,
+        "status": row.status,
+        "embedding_provider": row.embedding_provider,
+        "embedding_model": row.embedding_model,
+        "embedding_dimensions": row.embedding_dimensions,
+        "embedding_complete": row.embedding_complete,
+        "file_count": row.file_count,
+        "symbol_count": row.symbol_count,
+        "doc_count": row.doc_count,
+        "chunk_count": row.chunk_count,
+        "test_mapping_count": row.test_mapping_count,
+        "supported_languages": row.supported_languages_json,
+        "unsupported_files": row.unsupported_files_json,
+        "subsystems": row.subsystems_json,
+        "index_artifact_id": str(row.index_artifact_id) if row.index_artifact_id else None,
+        "checksum_sha256": row.checksum_sha256,
+    }
+
+
+@forge_router.get("/jobs/{job_id}/repository-index/search")
+def search_job_repository_index(
+    job_id: str,
+    q: str,
+    request: Request,
+    top_k: int = 10,
+    subsystem: Optional[str] = None,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    query_svc = _load_job_repo_query(
+        db,
+        job_id=job_id,
+        actor_id=current_user.id,
+        settings=_req_settings(request),
+    )
+    results = query_svc.search(q, top_k=max(1, min(top_k, 50)), subsystem=subsystem)
+    return {
+        "job_id": job_id,
+        "query": q,
+        "embedding_complete": query_svc.snapshot.embedding_complete,
+        "results": [r.model_dump() for r in results],
+    }
+
+
+@forge_router.get("/jobs/{job_id}/repository-index/impact")
+def get_job_symbol_impact(
+    job_id: str,
+    target: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    query_svc = _load_job_repo_query(
+        db,
+        job_id=job_id,
+        actor_id=current_user.id,
+        settings=_req_settings(request),
+    )
+    impact = query_svc.impact_radius(target)
+    tests = query_svc.get_tests_for_symbol(target)
+    if not tests:
+        tests = query_svc.get_tests_for_file(target)
+    return {
+        "job_id": job_id,
+        "impact": impact,
+        "related_tests": [t.model_dump() for t in tests[:25]],
+    }
+
+
+@forge_router.get("/jobs/{job_id}/llm-usage")
+def get_job_llm_usage(
+    job_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    return LLMCallLogRepository.get_job_usage_summary(db, job_id)
+
+
+# ── Phase 9 & 10 Feature Candidates & Specifications Endpoints ────────────────
+
+def _serialize_candidate(c) -> dict[str, Any]:
+    return {
+        "id": str(c.id),
+        "job_id": str(c.job_id),
+        "snapshot_id": str(c.snapshot_id) if c.snapshot_id else None,
+        "candidate_key": c.candidate_key,
+        "title": c.title,
+        "target_subsystem": c.target_subsystem,
+        "target_files": c.target_files_json,
+        "proposal_summary": c.proposal_summary,
+        "rationale": c.rationale,
+        "acceptance_criteria_outline": c.acceptance_criteria_outline_json,
+        "task_type": c.task_type,
+        "novelty_status": c.novelty_status,
+        "novelty_evidence": c.novelty_evidence_json,
+        "verification_checks": c.verification_checks_json,
+        "score_breakdown": c.score_breakdown_json,
+        "rank_score": c.rank_score,
+        "selected_for_generation": bool(c.selected_for_generation),
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+    }
+
+
+@forge_router.get("/jobs/{job_id}/candidates")
+def list_job_candidates(
+    job_id: str,
+    request: Request,
+    novelty_status: Optional[str] = None,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_candidates_for_job(db, job_id)
+    if novelty_status:
+        rows = [r for r in rows if r.novelty_status == novelty_status]
+    return {
+        "job_id": job_id,
+        "count": len(rows),
+        "candidates": [_serialize_candidate(r) for r in rows],
+    }
+
+
+@forge_router.get("/jobs/{job_id}/candidates/{candidate_id}")
+def get_job_candidate(
+    job_id: str,
+    candidate_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_candidates_for_job(db, job_id)
+    match = next((r for r in rows if str(r.id) == candidate_id), None)
+    if match is None:
+        raise HTTPException(status_code=404, detail="Feature candidate not found.")
+    return _serialize_candidate(match)
+
+
+def _serialize_specification(s) -> dict[str, Any]:
+    return {
+        "id": str(s.id),
+        "candidate_id": str(s.candidate_id),
+        "version": s.version,
+        "instruction_md_artifact_id": str(s.instruction_md_artifact_id)
+        if s.instruction_md_artifact_id
+        else None,
+        "spec_json_artifact_id": str(s.spec_json_artifact_id) if s.spec_json_artifact_id else None,
+        "leakage_check_passed": bool(s.leakage_check_passed),
+        "lint_status": s.lint_status,
+        "lint_findings": s.lint_findings_json,
+        "clarity_score": s.clarity_score,
+        "clarity_breakdown": s.clarity_breakdown_json,
+        "repair_attempts": int(s.repair_attempts or 0),
+        "immutable_locked": bool(s.immutable_locked),
+        "content_sha256": s.content_sha256,
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+    }
+
+
+@forge_router.get("/jobs/{job_id}/specifications")
+def list_job_specifications(
+    job_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_specifications_for_job(db, job_id)
+    return {
+        "job_id": job_id,
+        "count": len(rows),
+        "specifications": [_serialize_specification(r) for r in rows],
+    }
+
+
+@forge_router.get("/jobs/{job_id}/specifications/{spec_id}/instruction")
+def get_job_specification_instruction(
+    job_id: str,
+    spec_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_specifications_for_job(db, job_id)
+    spec = next((r for r in rows if str(r.id) == spec_id), None)
+    if spec is None or not spec.instruction_md_artifact_id:
+        raise HTTPException(status_code=404, detail="Specification instruction artifact not found.")
+    store = ArtifactStore.from_settings(_req_settings(request))
+    _art, raw = store.retrieve_bytes(
+        db,
+        str(spec.instruction_md_artifact_id),
+        actor_user_id=current_user.id,
+        is_admin=(current_user.role == "admin"),
+    )
+    return {
+        "spec_id": spec_id,
+        "version": spec.version,
+        "content_sha256": spec.content_sha256,
+        "instruction_md": raw.decode("utf-8"),
     }

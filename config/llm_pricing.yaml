@@ -1,0 +1,54 @@
+version: "1.0.0"
+currency: "USD"
+# Configurable token pricing per 1M tokens (input / output / embedding).
+# Models omitted from this catalog report cost_status="unavailable" rather than fabricating estimates.
+providers:
+  openai:
+    gpt-4o-mini:
+      input_per_1m_usd: 0.15
+      output_per_1m_usd: 0.60
+    gpt-4o:
+      input_per_1m_usd: 2.50
+      output_per_1m_usd: 10.00
+    gpt-4.1-mini:
+      input_per_1m_usd: 0.40
+      output_per_1m_usd: 1.60
+    text-embedding-3-small:
+      input_per_1m_usd: 0.02
+      output_per_1m_usd: 0.0
+    text-embedding-3-large:
+      input_per_1m_usd: 0.13
+      output_per_1m_usd: 0.0
+
+  anthropic:
+    claude-3-5-sonnet-latest:
+      input_per_1m_usd: 3.00
+      output_per_1m_usd: 15.00
+    claude-3-5-haiku-latest:
+      input_per_1m_usd: 0.80
+      output_per_1m_usd: 4.00
+    claude-sonnet-4-20250514:
+      input_per_1m_usd: 3.00
+      output_per_1m_usd: 15.00
+
+  gemini:
+    gemini-2.5-flash:
+      input_per_1m_usd: 0.15
+      output_per_1m_usd: 0.60
+    gemini-2.5-pro:
+      input_per_1m_usd: 1.25
+      output_per_1m_usd: 10.00
+    text-embedding-004:
+      input_per_1m_usd: 0.0
+      output_per_1m_usd: 0.0
+
+  ollama:
+    "*":
+      input_per_1m_usd: 0.0
+      output_per_1m_usd: 0.0
+
+  openai_compatible:
+    # Self-hosted OpenAI-compatible gateways default to unknown unless explicitly configured in overrides/catalog.
+    local-default:
+      input_per_1m_usd: 0.0
+      output_per_1m_usd: 0.0

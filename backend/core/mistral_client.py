@@ -173,6 +173,51 @@ class HuggingFaceAIProvider(AIProvider):
         raise AIProviderError("HuggingFace returned empty or invalid completion.")
 
 
+class GatewayAIProvider(AIProvider):
+    """Bridges legacy `AIProvider` callers cleanly onto Phase 8 `LLMGateway`."""
+
+    def __init__(self, settings: Settings) -> None:
+        from services.llm.errors import (
+            LLMAuthenticationError,
+            LLMConfigurationError,
+            LLMGatewayError,
+            LLMTimeoutError,
+        )
+        from services.llm.gateway import LLMGateway
+
+        self._err_map = (
+            LLMConfigurationError,
+            LLMTimeoutError,
+            LLMAuthenticationError,
+            LLMGatewayError,
+        )
+        try:
+            self._gateway = LLMGateway(settings=settings)
+        except LLMConfigurationError as exc:
+            raise AIConfigurationError(str(exc)) from exc
+
+    def generate(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
+        cfg_err, to_err, auth_err, gw_err = self._err_map
+        try:
+            res = self._gateway.generate_text(
+                system_prompt=system_prompt,
+                user_message=user_message,
+                max_tokens=max_tokens,
+                prompt_id="legacy_agent",
+                prompt_version="1.0.0",
+                operation="legacy_agent_chat",
+            )
+            return res.text
+        except cfg_err as exc:
+            raise AIConfigurationError(str(exc)) from exc
+        except to_err as exc:
+            raise AITimeoutError(str(exc)) from exc
+        except auth_err as exc:
+            raise AIAuthenticationError(str(exc)) from exc
+        except gw_err as exc:
+            raise AIProviderError(str(exc)) from exc
+
+
 def get_ai_provider(settings: Optional[Settings] = None) -> AIProvider:
     """Resolve the active AIProvider from validated Settings with zero silent fallback."""
     cfg = settings or get_settings()
@@ -183,6 +228,8 @@ def get_ai_provider(settings: Optional[Settings] = None) -> AIProvider:
     if cfg.demo_mode or cfg.ai_provider == "demo":
         return DemoAIProvider(cfg)
 
+    if cfg.ai_provider in ("openai", "anthropic", "gemini", "openai_compatible"):
+        return GatewayAIProvider(cfg)
     if cfg.ai_provider == "ollama":
         return OllamaAIProvider(cfg)
     if cfg.ai_provider == "huggingface":
@@ -190,10 +237,7 @@ def get_ai_provider(settings: Optional[Settings] = None) -> AIProvider:
     if cfg.ai_provider == "none":
         raise AIConfigurationError("AI provider is disabled ('none') and DEMO_MODE is false.")
 
-    raise AIConfigurationError(
-        f"AI provider '{cfg.ai_provider}' is not implemented in this layer yet; "
-        "full multi-provider LLMGateway is introduced in Phase 8."
-    )
+    raise AIConfigurationError(f"Unsupported AI provider '{cfg.ai_provider}'.")
 
 
 def call_mistral(

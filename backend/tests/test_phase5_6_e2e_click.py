@@ -33,8 +33,9 @@ from core.repositories import (
     RepositoryRegistry,
     UserRepository,
 )
-from worker.coordinator import execute_generation_job
+from worker.coordinator import StageHandlerRegistry, execute_generation_job
 from worker.dag import STAGE_DEFINITIONS, ordered_stage_ids
+from worker.stage_handlers import register_phase5_6_handlers
 
 
 def _docker_available(image_ref: str) -> bool:
@@ -162,7 +163,14 @@ def test_stages_1_to_4_end_to_end_coordinator_with_docker_runner(tmp_path: Path,
         job_id = job.id
         owner_id = user.id
 
-    res = execute_generation_job(job_id, worker_id="e2e-test-worker", settings=cfg)
+    phase56_reg = StageHandlerRegistry()
+    register_phase5_6_handlers(phase56_reg)
+    res = execute_generation_job(
+        job_id,
+        worker_id="e2e-test-worker",
+        settings=cfg,
+        registry=phase56_reg,
+    )
 
     # Stages 1-4 MUST complete cleanly; Stage 5 (Phase 7) stops honestly as BLOCKED
     assert res["completed_stages"] == [

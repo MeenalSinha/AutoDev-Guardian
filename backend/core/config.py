@@ -815,10 +815,330 @@ class Settings(BaseSettings):
         le=86400,
     )
 
+    # ── Phase 7: Repository Intelligence ──────────────────────────────────────
+    repo_intel_parser_version: str = Field(
+        default="1.0.0",
+        validation_alias=AliasChoices("RTF_REPO_INTEL_PARSER_VERSION", "REPO_INTEL_PARSER_VERSION"),
+    )
+    repo_intel_chunking_version: str = Field(
+        default="1.0.0",
+        validation_alias=AliasChoices(
+            "RTF_REPO_INTEL_CHUNKING_VERSION", "REPO_INTEL_CHUNKING_VERSION"
+        ),
+    )
+    repo_intel_max_file_bytes: int = Field(
+        default=1_048_576,
+        validation_alias=AliasChoices("RTF_REPO_INTEL_MAX_FILE_BYTES", "REPO_INTEL_MAX_FILE_BYTES"),
+        ge=1024,
+        le=52_428_800,
+    )
+    repo_intel_max_repo_files: int = Field(
+        default=10_000,
+        validation_alias=AliasChoices("RTF_REPO_INTEL_MAX_REPO_FILES", "REPO_INTEL_MAX_REPO_FILES"),
+        ge=10,
+        le=200_000,
+    )
+    repo_intel_max_chunks: int = Field(
+        default=20_000,
+        validation_alias=AliasChoices("RTF_REPO_INTEL_MAX_CHUNKS", "REPO_INTEL_MAX_CHUNKS"),
+        ge=10,
+        le=500_000,
+    )
+    repo_intel_chunk_max_chars: int = Field(
+        default=2_000,
+        validation_alias=AliasChoices("RTF_REPO_INTEL_CHUNK_MAX_CHARS", "REPO_INTEL_CHUNK_MAX_CHARS"),
+        ge=200,
+        le=32_000,
+    )
+    repo_intel_chunk_overlap_chars: int = Field(
+        default=200,
+        validation_alias=AliasChoices(
+            "RTF_REPO_INTEL_CHUNK_OVERLAP_CHARS", "REPO_INTEL_CHUNK_OVERLAP_CHARS"
+        ),
+        ge=0,
+        le=4_000,
+    )
+    repo_intel_bm25_k1: float = Field(
+        default=1.5,
+        validation_alias=AliasChoices("RTF_REPO_INTEL_BM25_K1", "REPO_INTEL_BM25_K1"),
+        ge=0.1,
+        le=5.0,
+    )
+    repo_intel_bm25_b: float = Field(
+        default=0.75,
+        validation_alias=AliasChoices("RTF_REPO_INTEL_BM25_B", "REPO_INTEL_BM25_B"),
+        ge=0.0,
+        le=1.0,
+    )
+    repo_intel_hybrid_lexical_weight: float = Field(
+        default=0.55,
+        validation_alias=AliasChoices(
+            "RTF_REPO_INTEL_HYBRID_LEXICAL_WEIGHT", "REPO_INTEL_HYBRID_LEXICAL_WEIGHT"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    repo_intel_hybrid_semantic_weight: float = Field(
+        default=0.45,
+        validation_alias=AliasChoices(
+            "RTF_REPO_INTEL_HYBRID_SEMANTIC_WEIGHT", "REPO_INTEL_HYBRID_SEMANTIC_WEIGHT"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    repo_intel_rrf_k: int = Field(
+        default=60,
+        validation_alias=AliasChoices("RTF_REPO_INTEL_RRF_K", "REPO_INTEL_RRF_K"),
+        ge=1,
+        le=1000,
+    )
+    repo_intel_ignored_dirs: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            ".git",
+            ".hg",
+            ".svn",
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            "node_modules",
+            ".venv",
+            "venv",
+            "dist",
+            "build",
+            ".tox",
+            ".eggs",
+        ],
+        validation_alias=AliasChoices("RTF_REPO_INTEL_IGNORED_DIRS", "REPO_INTEL_IGNORED_DIRS"),
+    )
+    repo_intel_embedding_provider: str = Field(
+        default="none",
+        validation_alias=AliasChoices(
+            "RTF_REPO_INTEL_EMBEDDING_PROVIDER", "REPO_INTEL_EMBEDDING_PROVIDER"
+        ),
+    )
+    repo_intel_embedding_model: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "RTF_REPO_INTEL_EMBEDDING_MODEL", "REPO_INTEL_EMBEDDING_MODEL"
+        ),
+    )
+    repo_intel_embedding_batch_size: int = Field(
+        default=32,
+        validation_alias=AliasChoices(
+            "RTF_REPO_INTEL_EMBEDDING_BATCH_SIZE", "REPO_INTEL_EMBEDDING_BATCH_SIZE"
+        ),
+        ge=1,
+        le=512,
+    )
+    repo_intel_embedding_dimensions: int = Field(
+        default=0,
+        validation_alias=AliasChoices(
+            "RTF_REPO_INTEL_EMBEDDING_DIMENSIONS", "REPO_INTEL_EMBEDDING_DIMENSIONS"
+        ),
+        ge=0,
+        le=8192,
+    )
+
+    # ── Phase 8: AI Gateway Controls ──────────────────────────────────────────
+    llm_pricing_path: Path = Field(
+        default_factory=lambda: PROJECT_ROOT / "config" / "llm_pricing.yaml",
+        validation_alias=AliasChoices("RTF_LLM_PRICING_PATH", "LLM_PRICING_PATH"),
+    )
+    llm_prompts_dir: Path = Field(
+        default_factory=lambda: BACKEND_DIR / "services" / "llm" / "prompts",
+        validation_alias=AliasChoices("RTF_LLM_PROMPTS_DIR", "LLM_PROMPTS_DIR"),
+    )
+    llm_max_concurrent_calls: int = Field(
+        default=4,
+        validation_alias=AliasChoices(
+            "RTF_LLM_MAX_CONCURRENT_CALLS", "LLM_MAX_CONCURRENT_CALLS"
+        ),
+        ge=1,
+        le=128,
+    )
+    llm_rate_limit_rpm: int = Field(
+        default=60,
+        validation_alias=AliasChoices("RTF_LLM_RATE_LIMIT_RPM", "LLM_RATE_LIMIT_RPM"),
+        ge=1,
+        le=100_000,
+    )
+    llm_rate_limit_tpm: int = Field(
+        default=200_000,
+        validation_alias=AliasChoices("RTF_LLM_RATE_LIMIT_TPM", "LLM_RATE_LIMIT_TPM"),
+        ge=100,
+        le=100_000_000,
+    )
+    llm_max_repair_attempts: int = Field(
+        default=2,
+        validation_alias=AliasChoices(
+            "RTF_LLM_MAX_REPAIR_ATTEMPTS", "LLM_MAX_REPAIR_ATTEMPTS"
+        ),
+        ge=0,
+        le=5,
+    )
+    llm_retry_base_delay_sec: float = Field(
+        default=0.25,
+        validation_alias=AliasChoices(
+            "RTF_LLM_RETRY_BASE_DELAY_SEC", "LLM_RETRY_BASE_DELAY_SEC"
+        ),
+        ge=0.0,
+        le=30.0,
+    )
+    llm_retry_max_delay_sec: float = Field(
+        default=8.0,
+        validation_alias=AliasChoices(
+            "RTF_LLM_RETRY_MAX_DELAY_SEC", "LLM_RETRY_MAX_DELAY_SEC"
+        ),
+        ge=0.0,
+        le=120.0,
+    )
+    llm_openai_base_url: str = Field(
+        default="https://api.openai.com/v1",
+        validation_alias=AliasChoices("RTF_LLM_OPENAI_BASE_URL", "LLM_OPENAI_BASE_URL"),
+    )
+    llm_anthropic_base_url: str = Field(
+        default="https://api.anthropic.com/v1",
+        validation_alias=AliasChoices("RTF_LLM_ANTHROPIC_BASE_URL", "LLM_ANTHROPIC_BASE_URL"),
+    )
+    llm_gemini_base_url: str = Field(
+        default="https://generativelanguage.googleapis.com/v1beta",
+        validation_alias=AliasChoices("RTF_LLM_GEMINI_BASE_URL", "LLM_GEMINI_BASE_URL"),
+    )
+
+    # ── Phase 9: Feature Discovery & Novelty Verification ─────────────────────
+    discovery_target_task_count: int = Field(
+        default=5,
+        validation_alias=AliasChoices(
+            "RTF_DISCOVERY_TARGET_TASK_COUNT", "DISCOVERY_TARGET_TASK_COUNT"
+        ),
+        ge=5,
+        le=20,
+    )
+    discovery_candidate_oversample_count: int = Field(
+        default=10,
+        validation_alias=AliasChoices(
+            "RTF_DISCOVERY_CANDIDATE_OVERSAMPLE_COUNT",
+            "DISCOVERY_CANDIDATE_OVERSAMPLE_COUNT",
+        ),
+        ge=5,
+        le=30,
+    )
+    discovery_min_candidates: int = Field(
+        default=8,
+        validation_alias=AliasChoices(
+            "RTF_DISCOVERY_MIN_CANDIDATES", "DISCOVERY_MIN_CANDIDATES"
+        ),
+        ge=5,
+        le=25,
+    )
+    discovery_max_subsystems_per_prompt: int = Field(
+        default=12,
+        validation_alias=AliasChoices(
+            "RTF_DISCOVERY_MAX_SUBSYSTEMS_PER_PROMPT",
+            "DISCOVERY_MAX_SUBSYSTEMS_PER_PROMPT",
+        ),
+        ge=1,
+        le=50,
+    )
+    discovery_max_retrieved_chunks: int = Field(
+        default=24,
+        validation_alias=AliasChoices(
+            "RTF_DISCOVERY_MAX_RETRIEVED_CHUNKS", "DISCOVERY_MAX_RETRIEVED_CHUNKS"
+        ),
+        ge=4,
+        le=100,
+    )
+    discovery_weight_utility: float = Field(default=0.25, ge=0.0, le=1.0)
+    discovery_weight_novelty: float = Field(default=0.25, ge=0.0, le=1.0)
+    discovery_weight_testability: float = Field(default=0.20, ge=0.0, le=1.0)
+    discovery_weight_feasibility: float = Field(default=0.15, ge=0.0, le=1.0)
+    discovery_weight_diversity: float = Field(default=0.15, ge=0.0, le=1.0)
+    novelty_duplicate_similarity_threshold: float = Field(
+        default=0.68,
+        validation_alias=AliasChoices(
+            "RTF_NOVELTY_DUPLICATE_SIMILARITY_THRESHOLD",
+            "NOVELTY_DUPLICATE_SIMILARITY_THRESHOLD",
+        ),
+        ge=0.2,
+        le=0.99,
+    )
+    novelty_upstream_post_baseline_check: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "RTF_NOVELTY_UPSTREAM_POST_BASELINE_CHECK",
+            "NOVELTY_UPSTREAM_POST_BASELINE_CHECK",
+        ),
+    )
+    novelty_max_upstream_commits_scan: int = Field(
+        default=200,
+        validation_alias=AliasChoices(
+            "RTF_NOVELTY_MAX_UPSTREAM_COMMITS_SCAN",
+            "NOVELTY_MAX_UPSTREAM_COMMITS_SCAN",
+        ),
+        ge=1,
+        le=2000,
+    )
+
+    # ── Phase 10: Feature Specification Generation & Anti-Leakage Linter ──────
+    spec_min_clarity_score: float = Field(
+        default=0.70,
+        validation_alias=AliasChoices("RTF_SPEC_MIN_CLARITY_SCORE", "SPEC_MIN_CLARITY_SCORE"),
+        ge=0.1,
+        le=1.0,
+    )
+    spec_max_repair_attempts: int = Field(
+        default=2,
+        validation_alias=AliasChoices("RTF_SPEC_MAX_REPAIR_ATTEMPTS", "SPEC_MAX_REPAIR_ATTEMPTS"),
+        ge=0,
+        le=5,
+    )
+    spec_min_acceptance_criteria: int = Field(
+        default=3,
+        validation_alias=AliasChoices(
+            "RTF_SPEC_MIN_ACCEPTANCE_CRITERIA", "SPEC_MIN_ACCEPTANCE_CRITERIA"
+        ),
+        ge=1,
+        le=20,
+    )
+    spec_min_edge_cases: int = Field(
+        default=2,
+        validation_alias=AliasChoices("RTF_SPEC_MIN_EDGE_CASES", "SPEC_MIN_EDGE_CASES"),
+        ge=0,
+        le=20,
+    )
+    spec_max_instruction_chars: int = Field(
+        default=24_000,
+        validation_alias=AliasChoices(
+            "RTF_SPEC_MAX_INSTRUCTION_CHARS", "SPEC_MAX_INSTRUCTION_CHARS"
+        ),
+        ge=1000,
+        le=100_000,
+    )
+    spec_forbidden_path_markers: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "/logs/verifier",
+            "reward.txt",
+            "fail_to_pass.json",
+            "pass_to_pass.json",
+            "solution.patch",
+            "reference.patch",
+        ],
+        validation_alias=AliasChoices(
+            "RTF_SPEC_FORBIDDEN_PATH_MARKERS", "SPEC_FORBIDDEN_PATH_MARKERS"
+        ),
+    )
+
     # ── Runtime Metadata (non-secret) ─────────────────────────────────────────
     loaded_env_file: Optional[Path] = None
 
-    @field_validator("allowed_origins", "allowed_git_operations", mode="before")
+    @field_validator(
+        "allowed_origins",
+        "allowed_git_operations",
+        "repo_intel_ignored_dirs",
+        "spec_forbidden_path_markers",
+        mode="before",
+    )
     @classmethod
     def _validate_list_field(cls, v: Any) -> list[str]:
         return _parse_csv_or_list(v)
@@ -972,6 +1292,18 @@ class Settings(BaseSettings):
 
     def get_ai_api_key(self) -> Optional[str]:
         return self.ai_api_key.get_secret_value() if self.ai_api_key else None
+
+    def resolve_llm_endpoint(self, provider: Optional[str] = None) -> Optional[str]:
+        if self.ai_endpoint and str(self.ai_endpoint).strip():
+            return str(self.ai_endpoint).strip()
+        p = (provider or self.ai_provider or "").lower().strip()
+        if p == "openai":
+            return self.llm_openai_base_url
+        if p == "anthropic":
+            return self.llm_anthropic_base_url
+        if p == "gemini":
+            return self.llm_gemini_base_url
+        return None
 
     def get_bootstrap_admin_password(self) -> Optional[str]:
         return (
