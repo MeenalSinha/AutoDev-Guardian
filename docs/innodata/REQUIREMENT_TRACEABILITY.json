@@ -1,0 +1,160 @@
+{
+  "schema_version": "1.0.0",
+  "source_document": "C:\\Users\\Meenal Sinha\\Downloads\\Innodata AI Hackathon - Participant Submission Process and Guidelines.pdf",
+  "track": "Track 1: Coding Task Factory",
+  "requirements": [
+    {
+      "id": "REQ-01",
+      "requirement": "Build an automated task factory pipeline rather than hand-crafting individual tasks.",
+      "source_ref": "PDF p.1 - Track 1 Objective",
+      "level": "mandatory",
+      "planned_phases": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 19],
+      "verification_method": "End-to-end automated pipeline execution producing Harbor task folders without manual edits.",
+      "status": "planned"
+    },
+    {
+      "id": "REQ-02",
+      "requirement": "Choose exactly one of three permitted GitHub repositories: pallets/click, colinhacks/zod, or open-source-parsers/jsoncpp.",
+      "source_ref": "PDF p.1-2 - Track 1 Starter Repositories",
+      "level": "mandatory",
+      "planned_phases": [1, 5, 19],
+      "verification_method": "Repository allowlist validation and Git remote URL check.",
+      "status": "verified_selection_click"
+    },
+    {
+      "id": "REQ-03",
+      "requirement": "Produce 5 distinct, substantively different tasks from a single repository (differing in behavior, rules, or interactions).",
+      "source_ref": "PDF p.1 - Task Variation Strategy",
+      "level": "mandatory",
+      "planned_phases": [9, 15, 19],
+      "verification_method": "Pairwise subsystem/AST/spec diversity matrix across the 5 selected tasks.",
+      "status": "planned"
+    },
+    {
+      "id": "REQ-04",
+      "requirement": "Tasks must represent new feature-development tasks or changes to existing behaviour; bug-fix tasks are out of scope.",
+      "source_ref": "PDF p.1 - Task Scope",
+      "level": "mandatory",
+      "planned_phases": [9, 10, 15],
+      "verification_method": "Candidate classifier + novelty verifier rejecting bug-fix proposals.",
+      "status": "planned"
+    },
+    {
+      "id": "REQ-05",
+      "requirement": "Start from an unmodified, real, recent, stable commit where all existing tests pass; generated features must not exist upstream.",
+      "source_ref": "PDF p.1-2 - Task Scope & Commit Selection",
+      "level": "mandatory",
+      "planned_phases": [5, 9, 19],
+      "verification_method": "Clean git working tree check, git rev-parse SHA resolution, baseline pytest execution, upstream novelty check.",
+      "status": "baseline_verified_click_8_5_1"
+    },
+    {
+      "id": "REQ-06",
+      "requirement": "Record the full 40-character commit hash in task.toml under base_commit.",
+      "source_ref": "PDF p.2 - Commit Selection",
+      "level": "mandatory",
+      "planned_phases": [13, 14],
+      "verification_method": "Schema validation asserting 40-char lowercase hex SHA matching verified snapshot.",
+      "status": "planned"
+    },
+    {
+      "id": "REQ-07",
+      "requirement": "Every generated task must run using the chosen repository's own language, dependencies, and test runner (pip install -e . and pytest for pallets/click).",
+      "source_ref": "PDF p.1-2 - Starter Repositories & Pipeline Language",
+      "level": "mandatory",
+      "planned_phases": [5, 12, 13],
+      "verification_method": "Dockerfile and test.sh inspection + Harbor container execution.",
+      "status": "baseline_verified_click_8_5_1"
+    },
+    {
+      "id": "REQ-08",
+      "requirement": "Strictly adhere to the Harbor framework version 0.25.x.",
+      "source_ref": "PDF p.2 - Task Package Specification",
+      "level": "mandatory",
+      "planned_phases": [6, 13, 14],
+      "verification_method": "harbor --version == 0.25.0, harbor lint, and harbor run validation.",
+      "status": "verified_harbor_0_25_0"
+    },
+    {
+      "id": "REQ-09",
+      "requirement": "Local environment requirements: running Docker, Harbor 0.25.x CLI on PATH, Git installed, model API keys in environment variables.",
+      "source_ref": "PDF p.2 - Local Environment Requirements",
+      "level": "mandatory",
+      "planned_phases": [1, 6, 8],
+      "verification_method": "Startup preflight checks for docker info, harbor --version, git --version, and LLM credentials.",
+      "status": "verified_on_host"
+    },
+    {
+      "id": "REQ-10",
+      "requirement": "Task package directory structure: instruction.md, solution/, tests/ (including fail_to_pass.json and pass_to_pass.json), environment/ (Dockerfile), task.toml.",
+      "source_ref": "PDF p.2-3 - Task Package Directory Structure",
+      "level": "mandatory",
+      "planned_phases": [10, 11, 12, 13],
+      "verification_method": "Structural validator + Harbor Task.is_valid_dir() + harbor lint.",
+      "status": "interface_verified"
+    },
+    {
+      "id": "REQ-11",
+      "requirement": "Baseline (nop) check via harbor run -p <task_dir> -a nop -k 1 -o <out_dir> --no-delete -y expecting reward 0.0.",
+      "source_ref": "PDF p.3 - Validation Matrix",
+      "level": "mandatory",
+      "planned_phases": [14, 19],
+      "verification_method": "Automated Harbor nop execution asserting reward == 0.0 and exception_info is None.",
+      "status": "minimal_experiment_verified"
+    },
+    {
+      "id": "REQ-12",
+      "requirement": "Oracle (oracle) check via harbor run -p <task_dir> -a oracle -k 1 -o <out_dir> --no-delete -y expecting reward 1.0.",
+      "source_ref": "PDF p.3 - Validation Matrix",
+      "level": "mandatory",
+      "planned_phases": [14, 19],
+      "verification_method": "Automated Harbor oracle execution asserting reward == 1.0 and exception_info is None.",
+      "status": "minimal_experiment_verified"
+    },
+    {
+      "id": "REQ-13",
+      "requirement": "Reward logic: 0.0 if any regression test fails; 1.0 if all feature tests pass; fraction of passing feature tests otherwise; null indicates crash.",
+      "source_ref": "PDF p.3 - Automated Grading",
+      "level": "mandatory",
+      "planned_phases": [12, 13, 14],
+      "verification_method": "Unit and container tests on test.sh reward calculator.",
+      "status": "planned"
+    },
+    {
+      "id": "REQ-14",
+      "requirement": "Security scope: no vulnerability creation/exploitation, no malicious code, no tests requiring external network access or real credentials.",
+      "source_ref": "PDF p.4 - Administrative Rules & Security Scope",
+      "level": "mandatory",
+      "planned_phases": [6, 10, 11, 12, 15],
+      "verification_method": "Static AST/SAST scan + offline (--network=none) container test verification.",
+      "status": "planned"
+    },
+    {
+      "id": "REQ-15",
+      "requirement": "Preserve validation evidence (logs, metrics, failure cases, fixes); mutation testing strongly recommended.",
+      "source_ref": "PDF p.3 - Submission Deliverables",
+      "level": "recommended",
+      "planned_phases": [14, 15, 16, 19],
+      "verification_method": "Persisted trial logs + automated mutation kill-rate reports.",
+      "status": "planned"
+    },
+    {
+      "id": "REQ-16",
+      "requirement": "Deliverables: runnable source code, sample outputs, validation evidence, technical explanation (with model/tool disclosure), walkthrough demo.",
+      "source_ref": "PDF p.3-4 - Submission Deliverables & Model/Tool Usage",
+      "level": "mandatory",
+      "planned_phases": [16, 17, 18, 19],
+      "verification_method": "Submission readiness checklist and fresh-clone Docker Compose verification.",
+      "status": "planned"
+    },
+    {
+      "id": "REQ-17",
+      "requirement": "Judging criteria: standardized Docker repeatability, strict validation matrix adherence, realistic/clear/varied tasks.",
+      "source_ref": "PDF p.3 - Judging Criteria",
+      "level": "mandatory",
+      "planned_phases": [4, 6, 14, 15, 19],
+      "verification_method": "Reproducible end-to-end Dockerized run generating 5 validated tasks.",
+      "status": "planned"
+    }
+  ]
+}

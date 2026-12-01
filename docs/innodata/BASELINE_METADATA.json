@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0.0",
+  "verification_timestamp": "2026-12-01T12:37:00+05:30",
+  "baseline_decision": "VERIFIED",
+  "repository_identity": {
+    "slug": "pallets/click",
+    "package_name": "click",
+    "remote_url": "https://github.com/pallets/click.git",
+    "license": "BSD-3-Clause",
+    "requires_python": ">=3.10",
+    "build_backend": "flit_core.buildapi",
+    "test_runner": "pytest"
+  },
+  "selected_release": {
+    "tag": "8.5.1",
+    "tag_object_sha": "57292a92a56908efe3fd1e5bfaaea4a658181aa8",
+    "commit_sha": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+    "tag_date": "2026-11-05T22:28:51-08:00",
+    "changelog_release_date": "2026-11-09"
+  },
+  "uploaded_archive_comparison": {
+    "archive_name": "click-main.zip",
+    "version": "8.6.0.dev",
+    "requires_python": ">=3.11",
+    "contains_git_metadata": false,
+    "accepted_as_baseline": false,
+    "role": "Architectural and post-8.5.1 anti-duplication reference only"
+  },
+  "checkout_verification": {
+    "working_tree_clean": true,
+    "git_status_output": "HEAD detached at 8.5.1; nothing to commit, working tree clean"
+  },
+  "installation": {
+    "command": "pip install -e .",
+    "status": "succeeded",
+    "exit_code": 0
+  },
+  "baseline_tests": {
+    "status": "passed",
+    "exit_code": 0,
+    "collected": 33459,
+    "deselected_stress": 31000,
+    "selected": 2459,
+    "passed": 2350,
+    "failed": 0,
+    "skipped": 108,
+    "xfailed": 1,
+    "duration_seconds": 13.56
+  },
+  "environment_details": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "python_version": "3.14.2",
+    "pytest_version": "9.2.0"
+  }
+}

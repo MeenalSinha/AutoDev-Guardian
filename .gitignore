@@ -32,3 +32,6 @@ Thumbs.db
 *.pem
 *.key
 *.env.local
+
+# Reference target repository archives (do not commit)
+click-main.zip

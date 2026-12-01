@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0.0",
+  "captured_at": "2026-12-01T12:52:00+05:30",
+  "operating_system": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64"
+  },
+  "python": {
+    "version": "3.14.2",
+    "implementation": "CPython",
+    "global_packages_relevant": {
+      "fastapi": "0.141.1",
+      "pydantic": "2.12.5",
+      "pydantic-settings": "2.15.0",
+      "SQLAlchemy": "2.1.0b3",
+      "alembic": "1.13.2",
+      "celery": "5.4.0",
+      "redis": "5.0.7",
+      "pytest": "8.2.2",
+      "pytest-cov": "7.1.0",
+      "httpx": "0.28.1",
+      "uvicorn": "0.52.1",
+      "structlog": "24.2.0",
+      "slowapi": "0.1.9",
+      "python-jose": "3.3.0",
+      "argon2-cffi": "25.1.0",
+      "faiss-cpu": "1.13.2",
+      "GitPython": "3.1.45",
+      "bandit": null,
+      "pytest-json-report": null,
+      "harbor": null
+    }
+  },
+  "isolated_environments": {
+    "harbor_venv": {
+      "python_version": "3.14.2",
+      "harbor": "0.25.0",
+      "harbor_cli_available": true,
+      "selected_deps": {
+        "pydantic": "2.14.4",
+        "fastapi": "0.165.0",
+        "uvicorn": "0.55.0",
+        "litellm": "1.111.1",
+        "typer": "0.29.3"
+      }
+    },
+    "click_venv": {
+      "python_version": "3.14.2",
+      "click": "8.5.1 (editable)",
+      "flit_core": "4.2.0",
+      "pytest": "9.2.0"
+    }
+  },
+  "git": {
+    "version": "2.53.0.windows.2",
+    "available": true
+  },
+  "docker": {
+    "available_on_host": true,
+    "accessible_inside_agent_sandbox": false,
+    "sandbox_blocker": "Access denied to .docker/config.json and \\\\.\\pipe\\docker_engine inside sandbox",
+    "client_version": "29.5.3",
+    "server_version": "29.5.3",
+    "desktop_version": "4.77.0",
+    "context": "desktop-linux",
+    "daemon_os_type": "linux/amd64",
+    "compose_version": "v5.1.4",
+    "egress_control_kernel_support": false
+  },
+  "node": {
+    "node_version": "v22.19.0",
+    "package_manager": "npm",
+    "package_manager_version": "11.6.0",
+    "frontend_lockfile_present": false
+  }
+}

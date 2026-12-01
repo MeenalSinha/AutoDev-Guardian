@@ -1,0 +1,195 @@
+# RepoTask Forge Implementation Roadmap (Phases 1–19)
+
+**Baseline Foundation:** Phase 0 (Audit, Verification & Planning) is complete. All 19 subsequent phases follow strict dependency ordering, security-by-design, and empirical completion gates.
+
+---
+
+### Phase 1 — Core Configuration, Secret Hygiene & Repo Isolation Foundation
+- **Objective:** Eliminate hardcoded operational values, fix `.env` parent traversal, remove silent demo fallbacks, and enforce startup validation.
+- **Scope:** `backend/core/config.py` (`pydantic-settings`), `config/repositories.yaml`, `backend/main.py`, `backend/core/logging_config.py`.
+- **Tasks:** Create typed `Settings` with `APP_ENV` profiles; fix `load_dotenv()` to target explicit path only; remove hardcoded `JWT_SECRET_KEY` / `DEFAULT_ADMIN_PASSWORD` / model names; add `structlog` secret-redaction processor and request-ID middleware.
+- **Dependencies:** Phase 0.
+- **Deliverables:** `Settings` module, `repositories.yaml` allowlist schema, updated `logging_config.py`, `.env.example`.
+- **Testing:** Unit tests verifying prod startup fails without strong `JWT_SECRET_KEY`, explicit `.env` loading, and secret redaction in logs.
+- **Security:** Remediates **SEC-03**, **SEC-04**, **SEC-05** (partial), **THR-06**.
+- **Completion Gate:** Zero hardcoded operational URLs/models/secrets in core config; all Phase 1 config tests pass.
+
+### Phase 2 — Database Layer, Migrations (Alembic) & Artifact Storage
+- **Objective:** Replace snippet-oriented SQLite tables and in-memory `PipelineState` with PostgreSQL/SQLAlchemy 2.0 schema, Alembic migrations, and content-addressed artifact storage.
+- **Scope:** `backend/core/database.py`, `alembic/`, `backend/core/artifacts.py`.
+- **Tasks:** Implement models (`User`, `Project`, `Repository`, `RepositorySnapshot`, `BaselineVerification`, `GenerationJob`, `PipelineStage`, `FeatureCandidate`, `FeatureSpecification`, `ReferencePatch`, `TestSuite`, `HarborTask`, `ValidationRun`, `QualityReport`, `Artifact`, `AuditLog`); configure Alembic; implement `ArtifactStore` with SHA-256 verification and path-traversal protection.
+- **Dependencies:** Phase 1.
+- **Deliverables:** Alembic initial migration, ORM models + repositories, `ArtifactStore` service.
+- **Testing:** Migration up/down tests, foreign-key cascade tests, SHA-256 tamper-detection & path-escape rejection tests.
+- **Security:** Enforces canonical path containment (`THR-03`) and removes `String(8)` ID collisions.
+- **Completion Gate:** Clean migration on PostgreSQL & test DB; `PipelineState` in-memory cache removed.
+
+### Phase 3 — Authentication, Authorization (RBAC) & Ownership Enforcement
+- **Objective:** Close unauthenticated API exposure (`SEC-01`) and enforce role-based access control and resource ownership.
+- **Scope:** `backend/core/auth.py`, `backend/api/auth_routes.py`, `backend/api/dependencies.py`, `backend/core/audit.py`.
+- **Tasks:** Add `role` (`admin`, `operator`, `viewer`) to `User`; require `Depends(require_user)` on all non-health/auth routes; enforce `owner_id` checks on projects/jobs/artifacts; implement admin bootstrap CLI/env without plaintext password logging; add `AuditLog` writer; fix chunked body size enforcement.
+- **Dependencies:** Phase 2.
+- **Deliverables:** RBAC dependencies, ownership guards, audit logging middleware.
+- **Testing:** Integration tests verifying `401` on anonymous requests, `403` on cross-user access (IDOR) and insufficient role, `413` on chunked oversized payloads.
+- **Security:** Remediates **SEC-01**, **SEC-06** (ownership), **SEC-08** (body limit).
+- **Completion Gate:** 100% of operational API endpoints authenticated and ownership-tested.
+
+### Phase 4 — Durable Job Queue & Worker Orchestration (Redis + Celery)
+- **Objective:** Replace daemon `threading.Thread` orchestration with durable Celery workers, Redis broker/pub-sub, stage checkpointing, and cancellation.
+- **Scope:** `backend/worker/`, `docker-compose.yml`, stage state machine.
+- **Tasks:** Configure Celery app + Redis broker; implement 18-stage DAG coordinator with checkpointed `PipelineStage` rows; implement cooperative cancellation flags in Redis; handle worker startup recovery for interrupted jobs.
+- **Dependencies:** Phases 1–3.
+- **Deliverables:** `celery_app.py`, `pipeline_tasks.py`, Redis/Celery services in `docker-compose.yml`.
+- **Testing:** Worker integration tests for job enqueue -> stage progress -> restart recovery -> cancellation.
+- **Security:** Separates API process from worker execution; enforces per-job timeout limits.
+- **Completion Gate:** Jobs survive API restart and cleanly transition across stages in Celery worker.
+
+### Phase 5 — Safe Git Acquisition, Identity Verification & Baseline Runner
+- **Objective:** Deterministically acquire allowlisted repositories, resolve 40-char commit SHAs, and verify baseline builds & test suites.
+- **Scope:** `backend/services/repo_service.py`, `backend/services/baseline_service.py`.
+- **Tasks:** Implement `RepoAcquirer` (allowlist check, URL validation, size quota, clean clone); implement `CommitSelector` (resolve release tags via `git rev-parse <tag>^{commit}`, reject dirty trees or unreleased dev snapshots); implement `BaselineRunner` executing `pip install -e .` and `pytest` inside isolated container (Phase 6 hook) and recording `BASELINE_TEST_RESULTS.json`.
+- **Dependencies:** Phases 2, 4, 6 (can develop git layer in parallel with Phase 6 runner).
+- **Deliverables:** `RepoService`, `BaselineService`, verified Click `8.5.1` (`cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`) baseline record.
+- **Testing:** Tests against local bare git fixtures + live `pallets/click` `8.5.1` clone verifying clean SHA resolution and dirty-tree rejection.
+- **Security:** Mitigates **THR-03** (symlink/path checks) and **REQ-02/REQ-05** (allowlist & clean commit).
+- **Completion Gate:** Click `8.5.1` acquires, installs, and records all baseline test nodeids automatically.
+
+### Phase 6 — Isolated Docker Execution Runner & Security Hardening
+- **Objective:** Eliminate host code execution (`SEC-02`) by building a hardened container execution service for repo builds, tests, and static checks.
+- **Scope:** `backend/services/execution_runner.py`, `runner/` base images.
+- **Tasks:** Implement Docker SDK/CLI wrapper enforcing `--user` non-root UID, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--network=none` (for internal test/patch verification), `--cpus`, `--memory`, `--pids-limit`, hard timeouts, container labeling, and guaranteed cleanup; ensure zero host/LLM secrets enter container env.
+- **Dependencies:** Phase 1, Docker Engine.
+- **Deliverables:** `ExecutionRunner` service, `python-click-runner` Dockerfile template.
+- **Testing:** Security verification tests inside container asserting non-root `id`, dropped capabilities, `network=none` blocks DNS/HTTP, and `env` lacks app secrets.
+- **Security:** Remediates **SEC-02**, **THR-02**, **THR-05**.
+- **Completion Gate:** All test/patch execution runs exclusively inside resource-capped, network-disabled containers.
+
+### Phase 7 — Language-Aware Repository Intelligence (AST + Test/Doc Indexing)
+- **Objective:** Replace `SimpleVectorStore` with real AST symbol extraction, call/import graph mapping, and documentation/changelog indexing.
+- **Scope:** `backend/services/repo_intelligence.py`.
+- **Tasks:** Parse repository Python AST (classes, methods, decorators, signatures, docstrings); parse `docs/` and `CHANGES.md`; map `tests/` files to target source modules/symbols; build hybrid BM25 + embedding retrieval index persisted per `RepositorySnapshot`.
+- **Dependencies:** Phase 5.
+- **Deliverables:** `RepoIntelligenceService`, `SymbolGraph`, `TestSourceMap`.
+- **Testing:** Unit tests on Click `8.5.1` verifying accurate extraction of `Command`, `Group`, `Option`, `HelpFormatter`, `ShellComplete`, and test-file mappings.
+- **Security:** Pure AST/text parsing—never imports or executes target repo Python modules on the worker host.
+- **Completion Gate:** Complete indexed symbol + doc + test map generated deterministically for Click `8.5.1`.
+
+### Phase 8 — Provider-Independent AI Gateway, Structured Output Validation & Cost Tracking
+- **Objective:** Replace `mistral_client.py` with a configurable, schema-enforcing `LLMGateway` supporting multiple providers and strict error handling.
+- **Scope:** `backend/services/llm_gateway.py`, prompt templates.
+- **Tasks:** Implement provider adapters (Gemini, OpenAI, Anthropic, Ollama, OpenAI-compatible); enforce Pydantic v2 JSON schema parsing with repair retries; wrap untrusted repo snippets in explicit anti-injection delimiters; track input/output tokens and USD cost per `GenerationJob` against `LLM_MAX_COST_USD_PER_JOB`.
+- **Dependencies:** Phases 1, 2.
+- **Deliverables:** `LLMGateway`, structured response models, token/cost ledger integration.
+- **Testing:** Unit tests with recorded HTTP fixtures testing schema rejection, retry exhaustion failure (no silent demo fallback), and cost-cap enforcement.
+- **Security:** Remediates **SEC-05**, **THR-01** (prompt-injection delimiters).
+- **Completion Gate:** Zero silent mock fallbacks; strict schema failure and budget enforcement verified.
+
+### Phase 9 — Feature Opportunity Discovery & Multi-Stage Novelty Verification
+- **Objective:** Autonomously propose non-bug-fix feature opportunities across distinct repo subsystems and prove they do not already exist upstream.
+- **Scope:** `backend/services/discovery_service.py`, `backend/services/novelty_verifier.py`.
+- **Tasks:** Prompt `LLMGateway` with `RepoIntelligence` subsystem summaries to generate oversampled candidates (`>=8` for `5` targets); reject bug-fix/refactor-only candidates; run deterministic `NoveltyVerifier` checking symbol index, CLI option names, `CHANGES.md`, and recent upstream commits (`main` diff post-`base_commit`).
+- **Dependencies:** Phases 7, 8.
+- **Deliverables:** `DiscoveryService`, `NoveltyVerifier`, persisted `FeatureCandidate` records.
+- **Testing:** Negative tests confirming existing Click `8.5.1` features (e.g., `PowerShellComplete`, `custom_version_option`, `Argument(help=...)`) and bug fixes are rejected.
+- **Security:** Untrusted repo content isolated in data blocks (`THR-01`).
+- **Completion Gate:** Produces >=5 verified novel feature candidates spanning distinct Click subsystems.
+
+### Phase 10 — Feature Specification (`instruction.md`) Generation & Quality Gates
+- **Objective:** Generate clear, self-contained, non-leaking `instruction.md` specifications matching target repository idioms.
+- **Scope:** `backend/services/spec_generator.py`, `backend/services/spec_linter.py`.
+- **Tasks:** Generate behavioral specification (public API signatures, edge cases, CLI/exception semantics, backward compatibility); implement deterministic anti-leakage linter blocking internal test names, patch code snippets, or Harbor paths; compute clarity checklist score.
+- **Dependencies:** Phases 8, 9.
+- **Deliverables:** `SpecGenerator`, `SpecLinter`, versioned `FeatureSpecification` artifacts.
+- **Testing:** Linter unit tests rejecting specs containing diff hunks, `test_*.py` filenames, or `/logs/verifier` references.
+- **Security:** Enforces **TB-4** (anti-leakage boundary).
+- **Completion Gate:** Generated `instruction.md` files pass clarity and zero-leakage gates.
+
+### Phase 11 — Reference Patch (`solution/`) Generation & Patch Verification
+- **Objective:** Generate clean unified `git diff` reference implementations against `base_commit` and verify applicability, syntax, and static safety.
+- **Scope:** `backend/services/patch_generator.py`, `backend/services/patch_verifier.py`.
+- **Tasks:** Generate unified diffs scoped to relevant modules; verify `git apply --check` on clean `base_commit` inside container; compile Python AST; run Bandit/AST safety scan rejecting network/credential/subprocess abuse (`REQ-14`); implement bounded repair loop on apply/syntax errors.
+- **Dependencies:** Phases 6, 8, 10.
+- **Deliverables:** `PatchGenerator`, `PatchVerifier`, `solution/reference.patch`, `solution/solve.sh` (LF line endings).
+- **Testing:** Verification tests rejecting malformed diffs, path-traversal diffs (`../`), and patches introducing network/unsafe calls.
+- **Security:** Mitigates **THR-03**, **THR-05**, **REQ-14**.
+- **Completion Gate:** Patches apply cleanly to `base_commit` and pass SAST/offline policy checks.
+
+### Phase 12 — Feature Test & Regression Test (`fail_to_pass` / `pass_to_pass`) Generation
+- **Objective:** Generate thorough `pytest` feature tests, select relevant baseline regression tests, and verify differential behavior (`fail` on baseline, `pass` on patched).
+- **Scope:** `backend/services/test_generator.py`, `backend/services/regression_selector.py`.
+- **Tasks:** Generate `pytest` tests following Click's `CliRunner` conventions; enforce AST offline-test policy (no `requests`, `socket`, `httpx`, real credentials); verify feature tests **fail** on clean `base_commit` and **pass** on patched repo inside `--network=none` container; select regression tests via Phase 7 import/call-graph + core smoke tests; emit `tests/fail_to_pass.json`, `tests/pass_to_pass.json`, and offline `tests/test.sh` implementing exact competition reward formula (`REQ-13`).
+- **Dependencies:** Phases 6, 7, 11.
+- **Deliverables:** `TestGenerator`, `RegressionSelector`, `test.sh` reward template.
+- **Testing:** Unit tests for reward script edge cases (regression fail -> `0.0`, partial feature pass -> `k/N`, full pass -> `1.0`, crash -> no reward file).
+- **Security:** Enforces **REQ-14** / **THR-05** (zero network/credentials in tests).
+- **Completion Gate:** Differential pre-check (`nop`-equivalent fails feature tests, `oracle`-equivalent passes all) succeeds in sandboxed runner.
+
+### Phase 13 — Harbor `0.25.x` Task Packager
+- **Objective:** Assemble verified components into strict Harbor `0.25.x` task directories passing `harbor lint`.
+- **Scope:** `backend/services/harbor_packager.py`.
+- **Tasks:** Emit `instruction.md`, `task.toml` (`schema_version = "1.4"`, 40-char `base_commit`, license, `environment_mode = "shared"`, `[metadata.harbor.lint] ignore = ["shared-verifier"]`), `environment/Dockerfile` (cloning/copying verified commit + `pip install -e .` + `pytest`), `solution/solve.sh` + `solution/reference.patch`, and `tests/` (`test.sh`, `fail_to_pass.json`, `pass_to_pass.json`, test modules); enforce LF line endings; run `harbor lint --json` and `Task.is_valid_dir()`.
+- **Dependencies:** Phases 10–12.
+- **Deliverables:** `HarborPackager` service, validated task folder generator.
+- **Testing:** Package schema tests asserting `harbor lint` exit code `0`, 40-char `base_commit`, LF endings on `.sh` files, and `no-network` Docker Desktop compatibility.
+- **Security:** Validates no secrets embedded in `task.toml` or `environment/`.
+- **Completion Gate:** Packaged task passes `harbor lint --json` with zero findings.
+
+### Phase 14 — Automated Harbor NOP & ORACLE Validation Engine
+- **Objective:** Execute real `harbor run` validation passes (`-a nop` and `-a oracle`) and persist all logs and rewards.
+- **Scope:** `backend/services/harbor_validator.py`.
+- **Tasks:** Execute `harbor run -p <task_dir> -a nop -k 1 -o <out_dir> --no-delete -y` (assert `reward == 0.0`, `exception_info is None`); execute `harbor run -p <task_dir> -a oracle -k 1 -o <out_dir> --no-delete -y` (assert `reward == 1.0`, `exception_info is None`); clean up `--no-delete` containers after capturing logs/artifacts; persist `ValidationRun` rows and trial artifacts; trigger bounded repair loop if `oracle` fails.
+- **Dependencies:** Phases 6, 13.
+- **Deliverables:** `HarborValidator` service, automated container cleanup hook.
+- **Testing:** End-to-end Harbor trial tests verifying real `0.0` (nop), `1.0` (oracle), and null-reward crash detection.
+- **Security:** Runs Harbor in dedicated worker/runner context without exposing application secrets to containers.
+- **Completion Gate:** Both `nop == 0.0` and `oracle == 1.0` empirically verified via `harbor 0.25.0` CLI.
+
+### Phase 15 — Mutation Testing, Task Quality Assessment & Diversity Verification
+- **Objective:** Prove generated feature tests catch deliberately broken implementations and verify 5-task diversity and quality (`REQ-03`, `REQ-15`).
+- **Scope:** `backend/services/mutation_tester.py`, `backend/services/quality_assessor.py`, `backend/services/diversity_verifier.py`.
+- **Tasks:** Apply deterministic AST mutations to `reference.patch` (invert conditionals, negate returns, alter constants, drop validations) and run tests in container to compute mutation kill rate; score spec clarity & realism; compute pairwise AST/file/behavioral overlap across candidate pool and select the optimal diverse set of 5 tasks.
+- **Dependencies:** Phases 14.
+- **Deliverables:** `MutationTester`, `QualityAssessor`, `DiversityVerifier`, `QualityReport` records.
+- **Testing:** Unit tests verifying weak/tautological tests fail mutation testing and duplicate tasks fail diversity verification.
+- **Security:** Mutations execute solely inside isolated `--network=none` containers.
+- **Completion Gate:** Selected 5 tasks achieve required mutation kill threshold and pass pairwise diversity checks.
+
+### Phase 16 — Evidence Bundling, Reporting & Reproducibility Audit Trail
+- **Objective:** Produce complete, tamper-evident validation evidence, technical documentation outputs, and exportable competition bundles (`REQ-15`, `REQ-16`).
+- **Scope:** `backend/services/evidence_reporter.py`, `backend/services/bundle_exporter.py`.
+- **Tasks:** Aggregate baseline results, candidate filtering/rejection logs, patch/test versions, Harbor `nop`/`oracle` `result.json` + `test-stdout.txt`, mutation reports, and LLM cost/model disclosures into reproducible ZIP/dataset exports with SHA-256 manifests.
+- **Dependencies:** Phases 14, 15.
+- **Deliverables:** `EvidenceReporter`, `BundleExporter`, machine-readable `JOB_EVIDENCE.json` + `VALIDATION_REPORT.md`.
+- **Testing:** Export roundtrip test verifying SHA-256 manifest matches every exported file and contains zero redacted secrets.
+- **Security:** Runs pre-export secret scanner (`THR-06`) and path-traversal-safe ZIP builder.
+- **Completion Gate:** One-click reproducible dataset + evidence archive passes integrity check.
+
+### Phase 17 — RepoTask Forge API Surface & Real-Time Observability
+- **Objective:** Expose clean, authenticated REST + SSE endpoints for RepoTask Forge workflows and Prometheus/health telemetry.
+- **Scope:** `backend/api/repo_routes.py`, `backend/api/job_routes.py`, `backend/api/task_routes.py`, `backend/api/health_routes.py`.
+- **Tasks:** Build authenticated endpoints for Repositories, Snapshots, Baseline triggers, Generation Jobs, SSE live stage/log streaming (via Redis Pub/Sub), Task inspection (spec/patch/tests), Harbor validation triggers, and Evidence bundle downloads; add readiness check verifying DB, Redis, Docker, and Harbor CLI.
+- **Dependencies:** Phases 3, 4, 16.
+- **Deliverables:** Complete OpenAPI-documented REST + SSE API.
+- **Testing:** Full FastAPI `TestClient` + auth/RBAC/SSE integration suite.
+- **Security:** Rate-limited, schema-validated, ownership-enforced (`SEC-01`, `SEC-08`).
+- **Completion Gate:** All API integration tests pass with zero unauthenticated operational routes.
+
+### Phase 18 — RepoTask Forge Frontend UI Redesign (React + Vite)
+- **Objective:** Redesign the React + Vite frontend for RepoTask Forge and establish real automated frontend testing.
+- **Scope:** `frontend/src/`, `frontend/package.json` (add Vitest + React Testing Library + `package-lock.json`).
+- **Tasks:** Upgrade/audit npm dependencies and commit `package-lock.json`; implement React Router routes; remove hardcoded credential hints (`Login.js`); build RepoTask Forge pages (Repository & Baseline Explorer, 18-Stage Job Command Center, Feature Candidate & Novelty Inspector, Spec/Diff/Test Viewer, Harbor NOP/ORACLE Validation Matrix, Mutation & Diversity Report, Bundle Exporter); write Vitest unit/component tests; fix `frontend/Dockerfile` healthcheck.
+- **Dependencies:** Phase 17.
+- **Deliverables:** Redesigned React UI, Vitest suite, clean `npm run build` & `npm test`.
+- **Testing:** Vitest component/API-mock tests passing in CI + production Vite build (`chunkSizeWarningLimit` addressed via code splitting).
+- **Security:** Remediates **SEC-09** and removes credential hints in `Login.js`.
+- **Completion Gate:** `npm test` executes real Vitest assertions and passes; `npm run build` succeeds cleanly.
+
+### Phase 19 — End-to-End Competition Run (`pallets/click` 5-Task Factory), Hardening & Submission Readiness
+- **Objective:** Execute the automated RepoTask Forge pipeline end-to-end on `pallets/click` `8.5.1`, validate all 5 generated tasks with Harbor `0.25.x`, and assemble all competition deliverables (`REQ-16`, `REQ-17`).
+- **Scope:** Full Docker Compose stack, competition dataset output, documentation, walkthrough demo prep.
+- **Tasks:** Run full pipeline from clean Docker Compose deployment on `pallets/click` (`cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`); verify 5 distinct Harbor tasks pass `harbor lint`, `nop` (`0.0`), `oracle` (`1.0`), and mutation testing; verify clean fresh-clone reproducibility; finalize technical explanation (including full model/tool declaration) and walkthrough demo artifacts.
+- **Dependencies:** Phases 1–18.
+- **Deliverables:** 5 validated Click Harbor tasks, complete `VALIDATION_EVIDENCE`, Technical Explanation, clean runnable repository.
+- **Testing:** Fresh-environment end-to-end Docker Compose smoke & validation run; zero manual task-patch edits.
+- **Security:** Final pre-submission secret scan, container hardening audit, offline test compliance check.
+- **Completion Gate:** All 17 competition requirements (`REQ-01`..`REQ-17`) verified `PASS` with reproducible evidence.
