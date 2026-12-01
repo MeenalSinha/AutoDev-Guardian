@@ -1,0 +1,79 @@
+{
+  "audit_date": "2026-12-01",
+  "git_branch": "repotask-forge-phase-1-3-audit",
+  "base_commit_before_audit": "a7a6328",
+  "original_main_commit": "17c989e",
+  "benchmark_baseline": {
+    "repository": "pallets/click",
+    "version": "8.5.1",
+    "commit_sha": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+    "modified": false
+  },
+  "checks": {
+    "backend_compileall": {
+      "command": "cd backend && python -m compileall -q .",
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    "phase1_3_audit_and_offline_sqlite": {
+      "command": "python -m pytest tests/test_phase1_foundation.py tests/test_phase2_persistence.py tests/test_phase3_security.py tests/test_phase1_3_audit.py tests/test_offline.py -v --tb=short",
+      "passed": 68,
+      "failed": 0,
+      "skipped": 2,
+      "skip_reason": "Live PostgreSQL tests skipped when RTF_TEST_POSTGRES_URL is unset; executed separately against postgres:16-alpine",
+      "duration_sec": 16.17,
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    "backend_api_suite_offline_filter": {
+      "command": "python -m pytest tests/test_api.py -k \"not test_real_pypi_fetch\" -v --tb=short",
+      "passed": 60,
+      "failed": 0,
+      "deselected": 1,
+      "deselected_reason": "test_real_pypi_fetch requires outbound internet to pypi.org blocked by sandbox",
+      "duration_sec": 31.55,
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    "postgresql_16_alembic_and_integration": {
+      "image": "postgres:16-alpine",
+      "alembic_current": "0001_initial_repotask_schema (head)",
+      "alembic_check": "No new upgrade operations detected.",
+      "command": "python -m pytest tests/test_phase2_persistence.py tests/test_phase1_3_audit.py -k postgresql -v --tb=short",
+      "passed": 2,
+      "failed": 0,
+      "deselected": 18,
+      "duration_sec": 5.91,
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    "bandit_sast": {
+      "command": "cd backend && python -m bandit -r api core -f txt -ll",
+      "lines_scanned": 6335,
+      "high_severity": 0,
+      "medium_severity": 0,
+      "low_severity": 7,
+      "nosec_skipped": 0,
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    "frontend_vitest": {
+      "command": "cd frontend && npm test",
+      "test_files_passed": 2,
+      "tests_passed": 6,
+      "tests_failed": 0,
+      "duration_sec": 3.68,
+      "exit_code": 0,
+      "environment_note": "Runs cleanly outside sandbox ACL (BypassSandbox: true); inside Windows sandbox Vitest parent directory scan hits EPERM on ../Downloads/package.json while still executing all 6 tests cleanly.",
+      "status": "PASS_OUTSIDE_SANDBOX_ACL"
+    },
+    "frontend_vite_build": {
+      "command": "cd frontend && npm run build",
+      "modules_transformed": 639,
+      "duration_sec": 3.44,
+      "exit_code": 0,
+      "status": "PASS"
+    }
+  },
+  "overall_status": "PASS_WITH_ENV_LIMITATIONS"
+}

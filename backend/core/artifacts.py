@@ -109,7 +109,7 @@ class ArtifactStore:
         except PathSecurityError as exc:
             raise ArtifactIntegrityError(f"Unsafe artifact storage key: {exc}") from exc
 
-    def _atomic_write_blob(self, data: bytes, digest: str) -> tuple[str, Path]:
+    def _atomic_write_blob(self, data: bytes, digest: str) -> tuple[str, Path, bool]:
         storage_key = self.build_storage_key(digest)
         dest_path = self.resolve_storage_path(storage_key)
 
@@ -128,7 +128,7 @@ class ArtifactStore:
                     raise ArtifactIntegrityError(
                         f"Existing content-addressed blob for {digest} failed SHA-256 verification."
                     )
-                return storage_key, dest_path
+                return storage_key, dest_path, False
 
             fd, tmp_name = tempfile.mkstemp(
                 prefix=f".tmp_{digest[:12]}_",
@@ -149,10 +149,10 @@ class ArtifactStore:
                         pass
                 # If another process replaced dest_path first, verify its hash
                 if dest_path.exists() and self.compute_sha256(dest_path.read_bytes()) == digest:
-                    return storage_key, dest_path
+                    return storage_key, dest_path, False
                 raise ArtifactError(f"Failed atomic artifact write: {exc}") from exc
 
-        return storage_key, dest_path
+        return storage_key, dest_path, True
 
     def store_bytes(
         self,
@@ -169,7 +169,7 @@ class ArtifactStore:
         retention_policy: str = "retain",
         expires_at: Optional[datetime] = None,
     ) -> Artifact:
-        """Persist bytes atomically to content-addressed storage and commit metadata."""
+        """Persist bytes atomically to content-addressed storage and flush metadata."""
         if not isinstance(data, (bytes, bytearray)):
             raise TypeError("Artifact data must be bytes.")
         raw = bytes(data)
@@ -184,23 +184,39 @@ class ArtifactStore:
 
         safe_name = validate_filename(logical_name)
         digest = self.compute_sha256(raw)
-        storage_key, _ = self._atomic_write_blob(raw, digest)
+        storage_key, dest_path, created_new_blob = self._atomic_write_blob(raw, digest)
 
-        return ArtifactRepository.create(
-            db,
-            owner_id=owner_id,
-            project_id=project_id,
-            job_id=job_id,
-            parent_artifact_id=parent_artifact_id,
-            artifact_type=artifact_type,
-            logical_name=safe_name,
-            storage_key=storage_key,
-            sha256=digest,
-            size_bytes=len(raw),
-            media_type=media_type,
-            retention_policy=retention_policy,
-            expires_at=expires_at,
-        )
+        try:
+            return ArtifactRepository.create(
+                db,
+                owner_id=owner_id,
+                project_id=project_id,
+                job_id=job_id,
+                parent_artifact_id=parent_artifact_id,
+                artifact_type=artifact_type,
+                logical_name=safe_name,
+                storage_key=storage_key,
+                sha256=digest,
+                size_bytes=len(raw),
+                media_type=media_type,
+                retention_policy=retention_policy,
+                expires_at=expires_at,
+            )
+        except Exception:
+            if created_new_blob:
+                with self._lock_for_digest(digest):
+                    try:
+                        bind = db.get_bind()
+                        if bind is not None:
+                            with Session(bind) as check_db:
+                                refs = ArtifactRepository.count_by_sha256(check_db, digest)
+                        else:
+                            refs = 0
+                        if refs == 0 and dest_path.is_file():
+                            dest_path.unlink()
+                    except Exception:
+                        pass
+            raise
 
     def store_text(
         self,
@@ -237,8 +253,15 @@ class ArtifactStore:
         *,
         actor_user_id: Optional[str],
         is_admin: bool,
+        allow_system_access: bool = False,
     ) -> None:
-        if actor_user_id is None or is_admin:
+        if allow_system_access:
+            return
+        if not actor_user_id:
+            raise ArtifactAccessDeniedError(
+                "Actor identity is required to access artifact content."
+            )
+        if is_admin:
             return
         if str(artifact.owner_id) != str(actor_user_id):
             raise ArtifactAccessDeniedError(
@@ -252,13 +275,19 @@ class ArtifactStore:
         *,
         actor_user_id: Optional[str] = None,
         is_admin: bool = False,
+        allow_system_access: bool = False,
     ) -> tuple[Artifact, bytes]:
         """Retrieve and verify SHA-256 integrity of an artifact."""
         record = ArtifactRepository.get(db, artifact_id)
         if not record:
             raise ArtifactNotFoundError(f"Artifact '{artifact_id}' not found.")
 
-        self._authorize_access(record, actor_user_id=actor_user_id, is_admin=is_admin)
+        self._authorize_access(
+            record,
+            actor_user_id=actor_user_id,
+            is_admin=is_admin,
+            allow_system_access=allow_system_access,
+        )
 
         blob_path = self.resolve_storage_path(record.storage_key)
         if not blob_path.is_file():
@@ -281,10 +310,15 @@ class ArtifactStore:
         *,
         actor_user_id: Optional[str] = None,
         is_admin: bool = False,
+        allow_system_access: bool = False,
     ) -> bool:
         """Verify artifact existence and SHA-256 digest."""
         self.retrieve_bytes(
-            db, artifact_id, actor_user_id=actor_user_id, is_admin=is_admin
+            db,
+            artifact_id,
+            actor_user_id=actor_user_id,
+            is_admin=is_admin,
+            allow_system_access=allow_system_access,
         )
         return True
 
@@ -295,6 +329,7 @@ class ArtifactStore:
         *,
         actor_user_id: Optional[str] = None,
         is_admin: bool = False,
+        allow_system_access: bool = False,
     ) -> bool:
         """
         Delete artifact metadata and unlink content blob ONLY if no remaining
@@ -303,16 +338,22 @@ class ArtifactStore:
         record = ArtifactRepository.get(db, artifact_id)
         if not record:
             return False
-        self._authorize_access(record, actor_user_id=actor_user_id, is_admin=is_admin)
+        self._authorize_access(
+            record,
+            actor_user_id=actor_user_id,
+            is_admin=is_admin,
+            allow_system_access=allow_system_access,
+        )
 
         digest = record.sha256
         storage_key = record.storage_key
-        db.delete(record)
-        db.flush()
+        with self._lock_for_digest(digest):
+            db.delete(record)
+            db.flush()
 
-        remaining = ArtifactRepository.count_by_sha256(db, digest)
-        if remaining == 0:
-            blob_path = self.resolve_storage_path(storage_key)
-            if blob_path.is_file():
-                blob_path.unlink()
+            remaining = ArtifactRepository.count_by_sha256(db, digest)
+            if remaining == 0:
+                blob_path = self.resolve_storage_path(storage_key)
+                if blob_path.is_file():
+                    blob_path.unlink()
         return True

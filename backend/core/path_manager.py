@@ -83,6 +83,9 @@ def _validate_relative_segment(segment: str) -> list[str]:
             raise PathSecurityError(f"Path traversal segment rejected: '{segment}'.")
         if any(ord(ch) < 32 for ch in part):
             raise PathSecurityError("Path contains control characters.")
+        stem = part.split(".")[0].upper()
+        if stem in _WINDOWS_RESERVED_NAMES:
+            raise PathSecurityError(f"Path segment uses a reserved OS device name: '{part}'.")
     return parts
 
 

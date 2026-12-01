@@ -10,8 +10,6 @@ Cross-user access policy:
 - Administrative overrides on another user's resource are permitted ONLY for
   `admin` role and recorded as `admin.override_access` in `AuditLog`.
 """
-from __future__ import annotations
-
 from typing import Any, Callable
 
 from fastapi import Depends, HTTPException, Request, status

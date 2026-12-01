@@ -1,6 +1,6 @@
 # Authentication and Authorization Architecture — RepoTask Forge
 
-Implemented across [auth.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/core/auth.py), [auth_routes.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/api/auth_routes.py), [dependencies.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/api/dependencies.py), [bootstrap.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/core/bootstrap.py), and [manage.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/manage.py).
+Implemented across [auth.py](../../backend/core/auth.py), [auth_routes.py](../../backend/api/auth_routes.py), [dependencies.py](../../backend/api/dependencies.py), [bootstrap.py](../../backend/core/bootstrap.py), and [manage.py](../../backend/manage.py).
 
 ---
 

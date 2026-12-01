@@ -175,8 +175,9 @@ def test_invalid_expired_and_inactive_user_tokens_rejected(sec_env):
 
 # ── 2. RBAC & Cross-User Ownership / IDOR Enforcement ─────────────────────────
 
-def test_rbac_roles_and_cross_user_ownership_enforcement(sec_env):
+def test_rbac_roles_and_cross_user_ownership_enforcement(sec_env, monkeypatch):
     _cfg, client, _tmp = sec_env
+    monkeypatch.setattr("api.routes.start_pipeline_async", lambda *args, **kwargs: None)
 
     with get_db() as db:
         admin = bootstrap_admin_user(

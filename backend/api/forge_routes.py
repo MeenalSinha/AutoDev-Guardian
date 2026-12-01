@@ -2,8 +2,6 @@
 RepoTask Forge Ownership-Aware Core API Routes (Repositories, Projects, Jobs,
 Tasks, Artifacts, and Admin Management).
 """
-from __future__ import annotations
-
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -21,6 +19,7 @@ from api.dependencies import (
 )
 from core.artifacts import (
     ArtifactAccessDeniedError,
+    ArtifactError,
     ArtifactIntegrityError,
     ArtifactNotFoundError,
     ArtifactSizeLimitError,
@@ -28,8 +27,10 @@ from core.artifacts import (
 )
 from core.audit import AuditService
 from core.auth import UserPublic
+from core.config import Settings, get_settings
 from core.database import get_db_session
 from core.models import ARTIFACT_TYPES, USER_ROLES, User
+from core.path_manager import PathSecurityError
 from core.repo_allowlist import (
     AllowlistError,
     get_repository_allowlist,
@@ -44,6 +45,10 @@ from core.repositories import (
 )
 
 forge_router = APIRouter(tags=["forge"])
+
+
+def _req_settings(request: Request) -> Settings:
+    return getattr(request.app.state, "settings", None) or get_settings()
 
 
 class ProjectCreateRequest(BaseModel):
@@ -114,9 +119,10 @@ def _serialize_job(job) -> dict[str, Any]:
 
 @forge_router.get("/repositories")
 def list_allowlisted_repositories(
+    request: Request,
     _current_user: UserPublic = Depends(require_active_user),
 ):
-    allowlist = get_repository_allowlist()
+    allowlist = get_repository_allowlist(_req_settings(request).repo_allowlist_path)
     return {
         "default_repository": allowlist.default_repository,
         "repositories": [r.model_dump() for r in allowlist.repositories],
@@ -132,8 +138,9 @@ def create_project(
     current_user: UserPublic = Depends(require_operator),
     db: Session = Depends(get_db_session),
 ):
+    allowlist = get_repository_allowlist(_req_settings(request).repo_allowlist_path)
     try:
-        repo_cfg = validate_repository_identity(req.repository)
+        repo_cfg = validate_repository_identity(req.repository, allowlist=allowlist)
     except AllowlistError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -328,9 +335,13 @@ def upload_project_artifact(
         raise HTTPException(status_code=422, detail="Unsupported artifact_type")
     project = authorize_project(db, project_id=project_id, actor=current_user, request=request)
     if req.job_id is not None:
-        authorize_job(db, job_id=req.job_id, actor=current_user, request=request)
+        job = authorize_job(db, job_id=req.job_id, actor=current_user, request=request)
+        if str(job.project_id) != str(project.id):
+            raise HTTPException(
+                status_code=422, detail="Job does not belong to target project"
+            )
 
-    store = ArtifactStore.from_settings()
+    store = ArtifactStore.from_settings(_req_settings(request))
     try:
         art = store.store_text(
             db,
@@ -344,8 +355,10 @@ def upload_project_artifact(
         )
     except ArtifactSizeLimitError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
-    except Exception as exc:
+    except (ValueError, TypeError, PathSecurityError) as exc:
         raise HTTPException(status_code=400, detail=f"Invalid artifact: {exc}") from exc
+    except ArtifactError as exc:
+        raise HTTPException(status_code=500, detail="Artifact storage error") from exc
 
     AuditService.record(
         db,
@@ -376,7 +389,7 @@ def download_artifact(
     art_row = authorize_artifact(
         db, artifact_id=artifact_id, actor=current_user, request=request
     )
-    store = ArtifactStore.from_settings()
+    store = ArtifactStore.from_settings(_req_settings(request))
     try:
         record, data = store.retrieve_bytes(
             db,
@@ -420,7 +433,7 @@ def delete_artifact(
     art_row = authorize_artifact(
         db, artifact_id=artifact_id, actor=current_user, request=request
     )
-    store = ArtifactStore.from_settings()
+    store = ArtifactStore.from_settings(_req_settings(request))
     store.delete_artifact(
         db,
         art_row.id,

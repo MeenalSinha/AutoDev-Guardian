@@ -1,6 +1,6 @@
 # Artifact Storage Architecture — RepoTask Forge
 
-Implemented in [artifacts.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/core/artifacts.py).
+Implemented in [artifacts.py](../../backend/core/artifacts.py).
 
 ---
 

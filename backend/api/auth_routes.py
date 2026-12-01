@@ -5,7 +5,6 @@ POST /api/auth/token    — OAuth2 password login, returns Bearer JWT
 POST /api/auth/register — policy-controlled user registration (never assigns admin)
 GET  /api/auth/me       — current authenticated user profile
 """
-from __future__ import annotations
 
 import logging
 from typing import Optional
@@ -13,8 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, ConfigDict, Field
-from slowapi import Limiter
-from slowapi.util import get_remote_address
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.dependencies import require_active_user
@@ -30,12 +28,16 @@ from core.auth import (
     get_user_by_email,
     get_user_by_username,
 )
-from core.config import get_settings
+from core.config import Settings, get_settings
 from core.database import get_db_session
+from core.rate_limit import limiter
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
-limiter = Limiter(key_func=get_remote_address)
+
+
+def _req_settings(request: Request) -> Settings:
+    return getattr(request.app.state, "settings", None) or get_settings()
 
 
 class RegisterRequest(BaseModel):
@@ -50,7 +52,7 @@ class RegisterRequest(BaseModel):
 @limiter.limit("10/minute")
 def login(
     request: Request,
-    form: OAuth2PasswordRequestForm = Depends(),
+    form: OAuth2PasswordRequestForm = Depends(OAuth2PasswordRequestForm),
     db: Session = Depends(get_db_session),
 ):
     """Standard OAuth2 password flow. Returns a Bearer JWT."""
@@ -70,8 +72,9 @@ def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    cfg = _req_settings(request)
     token = create_access_token(
-        user_dict["id"], user_dict["username"], role=user_dict["role"]
+        user_dict["id"], user_dict["username"], role=user_dict["role"], settings=cfg
     )
     AuditService.record(
         db,
@@ -86,7 +89,7 @@ def login(
     logger.info("User logged in: %s", user_dict["username"])
     return TokenResponse(
         access_token=token,
-        expires_in=get_settings().jwt_expire_minutes * 60,
+        expires_in=cfg.jwt_expire_minutes * 60,
     )
 
 
@@ -99,7 +102,7 @@ def register(
     caller: Optional[UserPublic] = Depends(get_current_user),
 ):
     """Register a new non-privileged user account under configured policy."""
-    cfg = get_settings()
+    cfg = _req_settings(request)
     if cfg.registration_policy == "disabled":
         AuditService.record_isolated(
             actor_user_id=caller.id if caller else None,
@@ -142,9 +145,15 @@ def register(
             req.password,
             role="viewer",
             is_active=True,
+            settings=cfg,
         )
     except PasswordPolicyError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Username or email already registered"
+        ) from exc
 
     AuditService.record(
         db,

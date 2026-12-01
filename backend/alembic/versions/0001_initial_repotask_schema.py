@@ -39,8 +39,6 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("role IN ('admin', 'operator', 'viewer')", name="ck_users_role"),
-        sa.UniqueConstraint("username", name="uq_users_username"),
-        sa.UniqueConstraint("email", name="uq_users_email"),
     )
     op.create_index("ix_users_username", "users", ["username"], unique=True)
     op.create_index("ix_users_email", "users", ["email"], unique=True)
@@ -61,7 +59,6 @@ def upgrade() -> None:
         sa.Column("is_allowlisted", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint("slug", name="uq_repositories_slug"),
         sa.UniqueConstraint("remote_url", name="uq_repositories_remote_url"),
     )
     op.create_index("ix_repositories_slug", "repositories", ["slug"], unique=True)

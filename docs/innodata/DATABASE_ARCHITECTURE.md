@@ -8,7 +8,7 @@ RepoTask Forge uses **SQLAlchemy 2.0** (`DeclarativeBase`, typed `Mapped` column
 
 ## 2. Engine, Pool, and Transaction Lifecycle
 
-Implemented in [database.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/core/database.py):
+Implemented in [database.py](../../backend/core/database.py):
 
 - **Engine Configuration (`build_engine`):**
   - PostgreSQL: `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle`, `pool_pre_ping=True`, `echo` sourced from `Settings`.
@@ -24,7 +24,7 @@ Implemented in [database.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-G
 
 ## 3. Data Model (16 Core Entities + Legacy Compatibility)
 
-Defined in [entities.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/core/models/entities.py) and [legacy.py](file:///c:/Users/Meenal%20Sinha/Downloads/AutoDev-Guardian/backend/core/models/legacy.py):
+Defined in [entities.py](../../backend/core/models/entities.py) and [legacy.py](../../backend/core/models/legacy.py):
 
 | Entity | Table | Primary Key | Key Constraints & Relationships |
 |---|---|---|---|

@@ -29,3 +29,12 @@
 | `backend/core/mistral_client.py` (lines 385–415) & `agents/security_agent.py` (line 135) | `os.getenv(...)` inside demo output / remediation advice strings | **Acceptable Text Fixture / Legacy Agent** | String literals inside remediation text and dev-only mock; not executed in production. |
 | `backend/agents/dependency_agent.py`, `deployment_agent.py`, `vector_db.py`, `orchestrator.py` | Legacy 7-stage snippet agent defaults & mock values | **Deferred to Phases 5–15 (Expected)** | Legacy snippet agents remain only for backward-compatible Phase 1–3 tests and are slated for replacement in Phases 5, 6, 7, 8, 9–15 per `IMPLEMENTATION_ROADMAP.md`. |
 | `frontend/src/utils/api.js:5` | `'http://localhost:8000/api'` fallback when `VITE_API_URL` unset | **Deferred to Phase 18** | Frontend redesign and build configuration overhaul belong to Phase 18. |
+
+---
+
+## 3. Post-Audit Re-Scan (`2026-12-01`)
+
+Re-ran repository scan across `backend/core/`, `backend/api/`, `backend/gitlab/`, and `backend/agents/` after Phase 1–3 audit fixes:
+- Zero `AdminPass123!`, `CHANGE_ME`, bare `load_dotenv(`, or hardcoded Click commit SHA defaults in operational code.
+- Zero operational `os.getenv` / `os.environ` reads outside `core/config.py`, `manage.py`, and test/remediation string fixtures (`core/mistral_client.py:385,397,411,415`, `agents/security_agent.py:135`).
+- Verified `frontend/src/pages/Login.js` contains zero demo credential hints.

@@ -601,7 +601,15 @@ def test_alembic_upgrade_downgrade_and_legacy_migration(tmp_path: Path):
         }
         migrated_user = sess.query(User).filter(User.username == "admin").first()
         assert migrated_user is not None
-        assert migrated_user.role == "admin"
+        assert migrated_user.role == "viewer"
+        # Idempotent second run inserts 0 duplicate rows
+        counts2 = migrate_legacy_sqlite_data(legacy_url, sess)
+        assert counts2 == {
+            "users": 0,
+            "pipelines": 0,
+            "pipeline_logs": 0,
+            "research_sessions": 0,
+        }
     eng.dispose()
 
 

@@ -10,15 +10,25 @@ Key design guarantees:
 """
 from __future__ import annotations
 
+import json
 import os
 import secrets
+from collections.abc import Mapping
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal, Optional
 
 from dotenv import dotenv_values
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    EnvSettingsSource,
+    NoDecode,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+from pydantic_settings.sources.utils import parse_env_vars
 
 from core.redaction import REDACTED, redact_string, redact_url_credentials
 
@@ -142,6 +152,53 @@ def _is_weak_secret(secret: str) -> bool:
     return False
 
 
+_ENV_MAPPING_CTX: ContextVar[Optional[Mapping[str, Any]]] = ContextVar(
+    "_ENV_MAPPING_CTX", default=None
+)
+
+
+def _serialize_env_override(value: Any) -> str:
+    if isinstance(value, SecretStr):
+        return value.get_secret_value()
+    if isinstance(value, (list, tuple, set)):
+        return json.dumps(list(value))
+    return str(value)
+
+
+class _InMemoryEnvSettingsSource(EnvSettingsSource):
+    """Pydantic settings source backed by an isolated in-memory mapping (never mutates os.environ)."""
+
+    def __init__(
+        self,
+        settings_cls: type[BaseSettings],
+        env_mapping: Mapping[str, Any],
+    ) -> None:
+        self._custom_mapping: dict[str, str | None] = {
+            str(k): _serialize_env_override(v)
+            for k, v in env_mapping.items()
+            if v is not None
+        }
+        super().__init__(
+            settings_cls,
+            case_sensitive=settings_cls.model_config.get("case_sensitive"),
+            env_prefix=settings_cls.model_config.get("env_prefix"),
+            env_prefix_target=settings_cls.model_config.get("env_prefix_target"),
+            env_nested_delimiter=settings_cls.model_config.get("env_nested_delimiter"),
+            env_nested_max_split=settings_cls.model_config.get("env_nested_max_split"),
+            env_ignore_empty=settings_cls.model_config.get("env_ignore_empty"),
+            env_parse_none_str=settings_cls.model_config.get("env_parse_none_str"),
+            env_parse_enums=settings_cls.model_config.get("env_parse_enums"),
+        )
+
+    def _load_env_vars(self) -> Mapping[str, str | None]:
+        return parse_env_vars(
+            self._custom_mapping,
+            bool(self.case_sensitive),
+            bool(self.env_ignore_empty),
+            self.env_parse_none_str,
+        )
+
+
 class Settings(BaseSettings):
     """Validated, centralized application configuration."""
 
@@ -150,6 +207,25 @@ class Settings(BaseSettings):
         case_sensitive=False,
         env_file=None,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        mapping = _ENV_MAPPING_CTX.get()
+        if mapping is not None:
+            return (
+                init_settings,
+                _InMemoryEnvSettingsSource(settings_cls, mapping),
+                dotenv_settings,
+                file_secret_settings,
+            )
+        return (init_settings, env_settings, dotenv_settings, file_secret_settings)
 
     # ── Application ───────────────────────────────────────────────────────────
     app_env: EnvironmentProfile = Field(
@@ -604,30 +680,28 @@ def load_settings(
 ) -> Settings:
     """
     Load and validate Settings from an explicit `.env` file (optional) merged with
-    process environment variables (`os.environ` takes precedence over `.env`).
+    process environment variables (`os.environ` takes precedence over `.env`),
+    without mutating global `os.environ`.
     """
     resolved_file, file_values = load_explicit_env_values(env_file=env_file)
-    # Process environment takes precedence over .env file values
+    # Process environment takes precedence over .env file values; overrides take highest precedence.
     merged: dict[str, Any] = {**file_values, **os.environ}
     if overrides:
-        merged.update(overrides)
+        for k, v in overrides.items():
+            if v is None:
+                merged.pop(str(k), None)
+            else:
+                merged[str(k)] = v
 
-    # Map aliased env keys explicitly using a temporary environment snapshot
-    # so Pydantic resolves AliasChoices deterministically without leaking to global os.environ.
-    prev_environ = os.environ.copy()
+    token = _ENV_MAPPING_CTX.set(merged)
     try:
-        os.environ.clear()
-        for k, v in merged.items():
-            if v is not None:
-                os.environ[str(k)] = str(v)
         settings = Settings(loaded_env_file=resolved_file)
     except Exception as exc:
         raise ConfigurationError(
             f"Configuration validation failed: {redact_string(str(exc))}"
         ) from exc
     finally:
-        os.environ.clear()
-        os.environ.update(prev_environ)
+        _ENV_MAPPING_CTX.reset(token)
 
     return settings
 
