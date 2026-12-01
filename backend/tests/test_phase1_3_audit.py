@@ -160,23 +160,29 @@ def test_path_manager_and_allowlist_security_edges(tmp_path: Path):
     assert REDACTED in scrubbed
 
 
-def test_concurrent_request_id_isolation(tmp_path: Path):
+@pytest.mark.anyio
+async def test_concurrent_request_id_isolation(tmp_path: Path):
+    import asyncio
+    import httpx
+
     cfg = _make_cfg(tmp_path, "reqid")
     app = create_app(cfg)
-    with TestClient(app) as client:
-        def call_health(i: int):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        async def call_health(i: int):
             rid = f"req-thread-{i}"
-            resp = client.get("/health", headers={"X-Request-ID": rid})
+            resp = await client.get("/health", headers={"X-Request-ID": rid})
             assert resp.status_code == 200
             return rid, resp.headers.get("X-Request-ID")
 
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            pairs = list(pool.map(call_health, range(24)))
+        pairs = await asyncio.gather(*(call_health(i) for i in range(24)))
         for expected, actual in pairs:
             assert actual == expected
 
         # Malicious header value sanitized/replaced
-        evil = client.get("/health", headers={"X-Request-ID": "bad\r\nInjected: 1"})
+        evil = await client.get("/health", headers={"X-Request-ID": "bad\r\nInjected: 1"})
         assert evil.status_code == 200
         assert "\r" not in evil.headers["X-Request-ID"]
         assert len(evil.headers["X-Request-ID"]) == 32
