@@ -7,13 +7,13 @@ Set GITLAB_MOCK=false with a valid GITLAB_TOKEN and GITLAB_PROJECT_ID
 to create real issues, MRs, and trigger real pipelines.
 """
 import logging
-import os
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 import requests
 
+from core.config import get_settings
 from core.state import state
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,10 @@ def _now() -> str:
 
 
 def _is_mock() -> bool:
-    return os.getenv("GITLAB_MOCK", "true").lower() == "true"
+    cfg = get_settings()
+    if cfg.app_env == "production" and cfg.gitlab_mock:
+        raise RuntimeError("GITLAB_MOCK cannot be enabled in production.")
+    return cfg.gitlab_mock
 
 
 class GitLabClient:
@@ -35,14 +38,16 @@ class GitLabClient:
 
     @property
     def _base_url(self) -> str:
-        url = os.getenv("GITLAB_URL", "https://gitlab.com")
-        project = os.getenv("GITLAB_PROJECT_ID", "")
+        cfg = get_settings()
+        url = cfg.gitlab_url.rstrip("/")
+        project = cfg.gitlab_project_id
         return f"{url}/api/v4/projects/{project}"
 
     @property
     def _headers(self) -> Dict[str, str]:
+        token = get_settings().get_gitlab_token() or ""
         return {
-            "PRIVATE-TOKEN": os.getenv("GITLAB_TOKEN", ""),
+            "PRIVATE-TOKEN": token,
             "Content-Type": "application/json",
         }
 
@@ -51,31 +56,29 @@ class GitLabClient:
     def create_issue(
         self, title: str, description: str, labels: Optional[List[str]] = None
     ) -> Dict:
-        if not _is_mock() and os.getenv("GITLAB_TOKEN"):
-            return self._real_create_issue(title, description, labels)
-        return self._mock_create_issue(title, description, labels)
+        if _is_mock():
+            return self._mock_create_issue(title, description, labels)
+        if not get_settings().get_gitlab_token():
+            raise RuntimeError("GITLAB_TOKEN is required when GITLAB_MOCK is false.")
+        return self._real_create_issue(title, description, labels)
 
     def _real_create_issue(
         self, title: str, description: str, labels: Optional[List[str]]
     ) -> Dict:
-        try:
-            resp = requests.post(
-                f"{self._base_url}/issues",
-                headers=self._headers,
-                json={
-                    "title": title,
-                    "description": description,
-                    "labels": ",".join(labels or []),
-                },
-                timeout=15,
-            )
-            resp.raise_for_status()
-            issue = resp.json()
-            self._issues[str(issue["iid"])] = issue
-            return issue
-        except Exception as exc:
-            logger.warning("Real GitLab issue creation failed: %s. Falling back to mock.", exc)
-            return self._mock_create_issue(title, description, labels)
+        resp = requests.post(
+            f"{self._base_url}/issues",
+            headers=self._headers,
+            json={
+                "title": title,
+                "description": description,
+                "labels": ",".join(labels or []),
+            },
+            timeout=15,
+        )
+        resp.raise_for_status()
+        issue = resp.json()
+        self._issues[str(issue["iid"])] = issue
+        return issue
 
     def _mock_create_issue(
         self, title: str, description: str, labels: Optional[List[str]]
@@ -105,11 +108,13 @@ class GitLabClient:
         target_branch: str = "main",
         issue_id: Optional[str] = None,
     ) -> Dict:
-        if not _is_mock() and os.getenv("GITLAB_TOKEN"):
-            return self._real_create_mr(
+        if _is_mock():
+            return self._mock_create_mr(
                 title, description, source_branch, target_branch, issue_id
             )
-        return self._mock_create_mr(
+        if not get_settings().get_gitlab_token():
+            raise RuntimeError("GITLAB_TOKEN is required when GITLAB_MOCK is false.")
+        return self._real_create_mr(
             title, description, source_branch, target_branch, issue_id
         )
 
@@ -121,31 +126,25 @@ class GitLabClient:
         target_branch: str,
         issue_id: Optional[str],
     ) -> Dict:
-        try:
-            body = {
-                "title": title,
-                "description": description,
-                "source_branch": source_branch,
-                "target_branch": target_branch,
-                "remove_source_branch": True,
-            }
-            if issue_id:
-                body["description"] += f"\n\nCloses #{issue_id}"
-            resp = requests.post(
-                f"{self._base_url}/merge_requests",
-                headers=self._headers,
-                json=body,
-                timeout=15,
-            )
-            resp.raise_for_status()
-            mr = resp.json()
-            self._mrs[str(mr["iid"])] = mr
-            return mr
-        except Exception as exc:
-            logger.warning("Real GitLab MR creation failed: %s. Falling back to mock.", exc)
-            return self._mock_create_mr(
-                title, description, source_branch, target_branch, issue_id
-            )
+        body = {
+            "title": title,
+            "description": description,
+            "source_branch": source_branch,
+            "target_branch": target_branch,
+            "remove_source_branch": True,
+        }
+        if issue_id:
+            body["description"] += f"\n\nCloses #{issue_id}"
+        resp = requests.post(
+            f"{self._base_url}/merge_requests",
+            headers=self._headers,
+            json=body,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        mr = resp.json()
+        self._mrs[str(mr["iid"])] = mr
+        return mr
 
     def _mock_create_mr(
         self,
@@ -180,32 +179,30 @@ class GitLabClient:
     # ─── Pipelines ────────────────────────────────────────────────────────────
 
     def trigger_pipeline(self, ref: str = "main", variables: dict = None) -> Dict:
-        if not _is_mock() and os.getenv("GITLAB_TOKEN"):
-            return self._real_trigger_pipeline(ref, variables)
-        return self._mock_trigger_pipeline(ref, variables)
+        if _is_mock():
+            return self._mock_trigger_pipeline(ref, variables)
+        if not get_settings().get_gitlab_token():
+            raise RuntimeError("GITLAB_TOKEN is required when GITLAB_MOCK is false.")
+        return self._real_trigger_pipeline(ref, variables)
 
     def _real_trigger_pipeline(self, ref: str, variables: dict) -> Dict:
-        try:
-            body = {
-                "ref": ref,
-                "variables": [
-                    {"key": k, "value": str(v)}
-                    for k, v in (variables or {}).items()
-                ],
-            }
-            resp = requests.post(
-                f"{self._base_url}/pipeline",
-                headers=self._headers,
-                json=body,
-                timeout=15,
-            )
-            resp.raise_for_status()
-            pipeline = resp.json()
-            self._pipelines[str(pipeline["id"])] = pipeline
-            return pipeline
-        except Exception as exc:
-            logger.warning("Real GitLab pipeline trigger failed: %s. Falling back to mock.", exc)
-            return self._mock_trigger_pipeline(ref, variables)
+        body = {
+            "ref": ref,
+            "variables": [
+                {"key": k, "value": str(v)}
+                for k, v in (variables or {}).items()
+            ],
+        }
+        resp = requests.post(
+            f"{self._base_url}/pipeline",
+            headers=self._headers,
+            json=body,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        pipeline = resp.json()
+        self._pipelines[str(pipeline["id"])] = pipeline
+        return pipeline
 
     def _mock_trigger_pipeline(self, ref: str, variables: dict) -> Dict:
         pid = str(len(self._pipelines) + 1)

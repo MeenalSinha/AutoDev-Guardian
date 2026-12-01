@@ -65,7 +65,7 @@ export default function Login({ onLogin }) {
               <div className="form-group">
                 <label className="form-label">Username</label>
                 <input className="form-input" value={form.username} onChange={set('username')}
-                  placeholder="admin" autoComplete="username"
+                  placeholder="username" autoComplete="username"
                   onKeyDown={e => e.key === 'Enter' && handleLogin()} />
               </div>
               <div className="form-group">
@@ -73,9 +73,6 @@ export default function Login({ onLogin }) {
                 <input className="form-input" type="password" value={form.password} onChange={set('password')}
                   placeholder="••••••••" autoComplete="current-password"
                   onKeyDown={e => e.key === 'Enter' && handleLogin()} />
-              </div>
-              <div className="alert alert-info" style={{ marginBottom: 16, fontSize: 12 }}>
-                Default credentials: <strong>admin</strong> / <strong>AdminPass123!</strong>
               </div>
               {error && <div className="alert alert-warning" style={{ marginBottom: 12 }}>{error}</div>}
               <button className="btn btn-primary" style={{ width: '100%' }} onClick={handleLogin} disabled={loading}>
@@ -111,7 +108,7 @@ export default function Login({ onLogin }) {
         </div>
 
         <div className="text-muted" style={{ textAlign: 'center', marginTop: 16, fontSize: 11 }}>
-          AutoDev Guardian v1.0 · Powered by Mistral 7B
+          RepoTask Forge v1.0
         </div>
       </div>
     </div>

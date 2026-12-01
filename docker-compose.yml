@@ -10,18 +10,21 @@ services:
     volumes:
       - backend_data:/app/data
     environment:
-      DEMO_MODE: ${DEMO_MODE:-true}
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-      HF_API_KEY: ${HF_API_KEY:-}
-      GITLAB_MOCK: ${GITLAB_MOCK:-true}
+      APP_ENV: ${APP_ENV:-development}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      AI_MODEL: ${AI_MODEL:-mistral}
+      AI_ENDPOINT: ${AI_ENDPOINT:-http://host.docker.internal:11434}
+      AI_API_KEY: ${AI_API_KEY:-}
+      GITLAB_MOCK: ${GITLAB_MOCK:-false}
       GITLAB_URL: ${GITLAB_URL:-https://gitlab.com}
       GITLAB_TOKEN: ${GITLAB_TOKEN:-}
       GITLAB_PROJECT_ID: ${GITLAB_PROJECT_ID:-}
-      DATABASE_URL: sqlite:////app/data/autodev_guardian.db
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-CHANGE_ME_IN_PRODUCTION}
-      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-480}
-      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-AdminPass123!}
-      ALLOWED_ORIGINS: "http://localhost:3000,http://127.0.0.1:3000"
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/autodev_guardian.db}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-60}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       LOG_FORMAT: ${LOG_FORMAT:-console}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped

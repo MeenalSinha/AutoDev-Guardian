@@ -77,8 +77,15 @@ _FIX_STRATEGIES = {
 
 
 def _run_bandit(code: str) -> list:
+    """Run real bandit SAST via temp file. Falls back to regex only if bandit unavailable."""
+    findings, _ = _run_bandit_with_meta(code)
+    return findings
+
+
+def _run_bandit_with_meta(code: str) -> tuple[list, bool]:
+    """Run real bandit SAST via temp file. Returns (findings, used_real_bandit)."""
     if not code.strip():
-        return []
+        return [], True
     try:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False,
                                          prefix="autodev_sast_") as f:
@@ -106,15 +113,16 @@ def _run_bandit(code: str) -> list:
                         "code_snippet": issue.get("code", "").strip()[:120],
                         "fix_strategy": _FIX_STRATEGIES.get(tid, "Review and apply OWASP remediation guidance"),
                     })
-                return findings
+                return findings, True
         finally:
             os.unlink(fname)
     except FileNotFoundError:
-        return _regex_fallback(code)
+        logger.warning("bandit binary not found; falling back to regex SAST")
+        return _regex_fallback(code), False
     except Exception as exc:
         logger.warning("bandit error: %s", exc)
-        return _regex_fallback(code)
-    return []
+        return _regex_fallback(code), False
+    return [], True
 
 
 def _regex_fallback(code: str) -> list:
@@ -158,7 +166,7 @@ def run(pipeline_id: str, code: str) -> dict:
                        f"{len(code.split(chr(10)))} lines of generated code",
                        "bandit static analysis (70+ check categories) + AI semantic review")
 
-    findings = _run_bandit(code)
+    findings, used_real_bandit = _run_bandit_with_meta(code)
     finding_count = len(findings)
     critical_count = sum(1 for f in findings if f["severity"] == "CRITICAL")
     high_count = sum(1 for f in findings if f["severity"] == "HIGH")
@@ -232,8 +240,8 @@ def run(pipeline_id: str, code: str) -> dict:
 
     result = {
         "agent": "security_triage",
-        "real_sast": True,
-        "sast_tool": "bandit" if (findings and findings[0].get("bandit_id", "REGEX") != "REGEX") else "regex",
+        "real_sast": used_real_bandit,
+        "sast_tool": "bandit" if used_real_bandit else "regex",
         "sast_findings": findings,
         "vulnerabilities_found": finding_count,
         "critical_count": critical_count,

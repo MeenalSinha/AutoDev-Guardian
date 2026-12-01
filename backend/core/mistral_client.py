@@ -1,57 +1,81 @@
 """
-Mistral AI integration.
-Priority: Ollama → HuggingFace Inference API → Demo fallback.
+AI Provider integration for RepoTask Forge.
 
-DEMO_MODE read at call-time (not import-time) so load_dotenv() in main.py is respected.
-
-Demo fallback produces:
-- Realistic structured code/analysis responses
-- Research agent returns REAL runnable optimized code that benchmarks dramatically faster
-  (O(n²) → O(n) transformation) so judges see a genuine improvement, not a 0% delta.
+Policy (Phase 1):
+- Zero silent fallback to demo responses when real generation fails.
+- Demo mode is strictly forbidden in `production` and isolated behind `DemoAIProvider`.
+- Missing credentials, timeouts, auth failures, and malformed responses raise explicit typed errors.
 """
+from __future__ import annotations
+
 import json
 import logging
-import os
 import time
+from abc import ABC, abstractmethod
+from typing import Optional
 
 import requests
-from typing import Optional
+
+from core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
-HF_MODEL = "mistralai/Mistral-7B-Instruct-v0.3"
+
+class AIProviderError(RuntimeError):
+    """Base exception for AI provider invocation failures."""
 
 
-def _is_demo_mode() -> bool:
-    return os.getenv("DEMO_MODE", "true").lower() == "true"
+class AIConfigurationError(AIProviderError):
+    """Raised when AI provider configuration or credentials are missing or invalid."""
 
 
-def _hf_api_key() -> str:
-    return os.getenv("HF_API_KEY", "")
+class AITimeoutError(AIProviderError):
+    """Raised when an AI provider request times out."""
 
 
-def call_mistral(system_prompt: str, user_message: str, max_tokens: int = 1024) -> str:
-    if not _is_demo_mode():
-        result = _call_ollama(system_prompt, user_message, max_tokens)
-        if result:
-            return result
-        key = _hf_api_key()
-        if key:
-            result = _call_huggingface(system_prompt, user_message, max_tokens, key)
-            if result:
-                return result
-        logger.warning(
-            "DEMO_MODE=false but no AI backend reachable. "
-            "Set OLLAMA_URL or HF_API_KEY. Falling back to demo."
-        )
-    return _demo_mock(system_prompt, user_message)
+class AIAuthenticationError(AIProviderError):
+    """Raised when an AI provider rejects authentication credentials."""
 
 
-def _call_ollama(system_prompt: str, user_message: str, max_tokens: int) -> Optional[str]:
-    try:
+class AIProvider(ABC):
+    """Provider abstraction for text generation."""
+
+    @abstractmethod
+    def generate(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
+        raise NotImplementedError
+
+
+class DemoAIProvider(AIProvider):
+    """Explicit development/test-only mock provider."""
+
+    def __init__(self, settings: Settings) -> None:
+        if settings.app_env == "production":
+            raise AIConfigurationError("Demo AI provider cannot be used in production.")
+        self._settings = settings
+
+    def generate(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
+        return _demo_mock(system_prompt, user_message)
+
+
+class OllamaAIProvider(AIProvider):
+    """Ollama HTTP chat completion provider with strict error propagation."""
+
+    def __init__(self, settings: Settings) -> None:
+        if not settings.ai_endpoint:
+            raise AIConfigurationError(
+                "AI_ENDPOINT (or OLLAMA_URL) must be configured when using 'ollama' provider."
+            )
+        if not settings.ai_model:
+            raise AIConfigurationError(
+                "AI_MODEL must be configured when using 'ollama' provider."
+            )
+        self.endpoint = settings.ai_endpoint.rstrip("/")
+        self.model = settings.ai_model
+        self.timeout_sec = settings.ai_timeout_sec
+
+    def generate(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
         payload = {
-            "model": "mistral",
+            "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_message},
@@ -59,38 +83,128 @@ def _call_ollama(system_prompt: str, user_message: str, max_tokens: int) -> Opti
             "stream": False,
             "options": {"num_predict": max_tokens},
         }
-        resp = requests.post(f"{OLLAMA_URL}/api/chat", json=payload, timeout=120)
-        resp.raise_for_status()
-        return resp.json()["message"]["content"]
-    except requests.exceptions.ConnectionError:
-        logger.debug("Ollama not reachable at %s", OLLAMA_URL)
-    except Exception as exc:
-        logger.warning("Ollama call failed: %s", exc)
-    return None
+        try:
+            resp = requests.post(
+                f"{self.endpoint}/api/chat",
+                json=payload,
+                timeout=self.timeout_sec,
+            )
+        except requests.exceptions.Timeout as exc:
+            raise AITimeoutError(f"Ollama request timed out after {self.timeout_sec}s.") from exc
+        except requests.exceptions.RequestException as exc:
+            raise AIProviderError(f"Ollama request failed: {exc}") from exc
+
+        if resp.status_code in (401, 403):
+            raise AIAuthenticationError(f"Ollama authentication failed (HTTP {resp.status_code}).")
+        if resp.status_code >= 400:
+            raise AIProviderError(f"Ollama returned HTTP {resp.status_code}.")
+
+        try:
+            data = resp.json()
+            content = data["message"]["content"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise AIProviderError("Ollama returned malformed response payload.") from exc
+        if not isinstance(content, str) or not content.strip():
+            raise AIProviderError("Ollama returned empty completion.")
+        return content
 
 
-def _call_huggingface(system_prompt: str, user_message: str,
-                      max_tokens: int, api_key: str) -> Optional[str]:
-    try:
+class HuggingFaceAIProvider(AIProvider):
+    """HuggingFace Inference API provider with strict error propagation."""
+
+    def __init__(self, settings: Settings) -> None:
+        api_key = settings.get_ai_api_key()
+        if not api_key:
+            raise AIConfigurationError(
+                "AI_API_KEY (or HF_API_KEY) is required when using 'huggingface' provider."
+            )
+        if not settings.ai_model:
+            raise AIConfigurationError(
+                "AI_MODEL must be configured when using 'huggingface' provider."
+            )
+        self.api_key = api_key
+        self.model = settings.ai_model
+        self.endpoint = (
+            settings.ai_endpoint.rstrip("/")
+            if settings.ai_endpoint
+            else "https://api-inference.huggingface.co/models"
+        )
+        self.timeout_sec = settings.ai_timeout_sec
+
+    def generate(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
         prompt = f"[INST] <<SYS>>\n{system_prompt}\n<</SYS>>\n\n{user_message} [/INST]"
-        headers = {"Authorization": f"Bearer {api_key}"}
+        headers = {"Authorization": f"Bearer {self.api_key}"}
         payload = {
             "inputs": prompt,
             "parameters": {"max_new_tokens": max_tokens, "return_full_text": False},
         }
-        resp = requests.post(
-            f"https://api-inference.huggingface.co/models/{HF_MODEL}",
-            headers=headers, json=payload, timeout=120,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        if isinstance(data, list) and data:
-            return data[0].get("generated_text", "")
+        try:
+            resp = requests.post(
+                f"{self.endpoint}/{self.model}",
+                headers=headers,
+                json=payload,
+                timeout=self.timeout_sec,
+            )
+        except requests.exceptions.Timeout as exc:
+            raise AITimeoutError(
+                f"HuggingFace request timed out after {self.timeout_sec}s."
+            ) from exc
+        except requests.exceptions.RequestException as exc:
+            raise AIProviderError(f"HuggingFace request failed: {exc}") from exc
+
+        if resp.status_code in (401, 403):
+            raise AIAuthenticationError(
+                f"HuggingFace authentication failed (HTTP {resp.status_code})."
+            )
+        if resp.status_code >= 400:
+            raise AIProviderError(f"HuggingFace returned HTTP {resp.status_code}.")
+
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise AIProviderError("HuggingFace returned invalid JSON.") from exc
+
         if isinstance(data, dict) and "error" in data:
-            logger.warning("HuggingFace error: %s", data["error"])
-    except Exception as exc:
-        logger.warning("HuggingFace call failed: %s", exc)
-    return None
+            raise AIProviderError(f"HuggingFace provider error: {data['error']}")
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            text = data[0].get("generated_text", "")
+            if isinstance(text, str) and text.strip():
+                return text
+        raise AIProviderError("HuggingFace returned empty or invalid completion.")
+
+
+def get_ai_provider(settings: Optional[Settings] = None) -> AIProvider:
+    """Resolve the active AIProvider from validated Settings with zero silent fallback."""
+    cfg = settings or get_settings()
+
+    if cfg.app_env == "production" and (cfg.demo_mode or cfg.ai_provider == "demo"):
+        raise AIConfigurationError("Demo mode is forbidden in production.")
+
+    if cfg.demo_mode or cfg.ai_provider == "demo":
+        return DemoAIProvider(cfg)
+
+    if cfg.ai_provider == "ollama":
+        return OllamaAIProvider(cfg)
+    if cfg.ai_provider == "huggingface":
+        return HuggingFaceAIProvider(cfg)
+    if cfg.ai_provider == "none":
+        raise AIConfigurationError("AI provider is disabled ('none') and DEMO_MODE is false.")
+
+    raise AIConfigurationError(
+        f"AI provider '{cfg.ai_provider}' is not implemented in this layer yet; "
+        "full multi-provider LLMGateway is introduced in Phase 8."
+    )
+
+
+def call_mistral(
+    system_prompt: str,
+    user_message: str,
+    max_tokens: int = 1024,
+    settings: Optional[Settings] = None,
+) -> str:
+    """Invoke the configured AI provider; never silently falls back to demo mode."""
+    provider = get_ai_provider(settings=settings)
+    return provider.generate(system_prompt, user_message, max_tokens)
 
 
 # ─── Demo mock responses ──────────────────────────────────────────────────────

@@ -1,0 +1,521 @@
+"""
+RepoTask Forge Ownership-Aware Core API Routes (Repositories, Projects, Jobs,
+Tasks, Artifacts, and Admin Management).
+"""
+from __future__ import annotations
+
+from typing import Any, Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+
+from api.dependencies import (
+    authorize_artifact,
+    authorize_harbor_task,
+    authorize_job,
+    authorize_project,
+    require_active_user,
+    require_admin,
+    require_operator,
+)
+from core.artifacts import (
+    ArtifactAccessDeniedError,
+    ArtifactIntegrityError,
+    ArtifactNotFoundError,
+    ArtifactSizeLimitError,
+    ArtifactStore,
+)
+from core.audit import AuditService
+from core.auth import UserPublic
+from core.database import get_db_session
+from core.models import ARTIFACT_TYPES, USER_ROLES, User
+from core.repo_allowlist import (
+    AllowlistError,
+    get_repository_allowlist,
+    validate_repository_identity,
+)
+from core.repositories import (
+    AuditLogRepository,
+    JobRepository,
+    ProjectRepository,
+    RepositoryRegistry,
+    UserRepository,
+)
+
+forge_router = APIRouter(tags=["forge"])
+
+
+class ProjectCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=2, max_length=128)
+    repository: str = Field(..., min_length=3, max_length=256)
+    description: str = Field("", max_length=2000)
+    target_task_count: int = Field(5, ge=1, le=20)
+    config_overrides: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProjectUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: Optional[str] = Field(None, max_length=2000)
+    target_task_count: Optional[int] = Field(None, ge=1, le=20)
+
+
+class JobCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_id: Optional[str] = None
+    config_snapshot: dict[str, Any] = Field(default_factory=dict)
+
+
+class ArtifactUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    logical_name: str = Field(..., min_length=1, max_length=255)
+    artifact_type: str = Field(..., min_length=1, max_length=64)
+    content: str = Field(...)
+    media_type: str = Field("text/plain; charset=utf-8", max_length=128)
+    job_id: Optional[str] = None
+
+
+class RoleUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["admin", "operator", "viewer"]
+
+
+def _serialize_project(project) -> dict[str, Any]:
+    return {
+        "id": str(project.id),
+        "owner_id": str(project.owner_id),
+        "repository_id": str(project.repository_id),
+        "name": project.name,
+        "description": project.description,
+        "target_task_count": project.target_task_count,
+        "status": project.status,
+        "created_at": project.created_at.isoformat() if project.created_at else None,
+    }
+
+
+def _serialize_job(job) -> dict[str, Any]:
+    return {
+        "id": str(job.id),
+        "project_id": str(job.project_id),
+        "owner_id": str(job.owner_id),
+        "snapshot_id": str(job.snapshot_id) if job.snapshot_id else None,
+        "status": job.status,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+    }
+
+
+# ── Allowlisted Repositories ──────────────────────────────────────────────────
+
+@forge_router.get("/repositories")
+def list_allowlisted_repositories(
+    _current_user: UserPublic = Depends(require_active_user),
+):
+    allowlist = get_repository_allowlist()
+    return {
+        "default_repository": allowlist.default_repository,
+        "repositories": [r.model_dump() for r in allowlist.repositories],
+    }
+
+
+# ── Projects ──────────────────────────────────────────────────────────────────
+
+@forge_router.post("/projects", status_code=status.HTTP_201_CREATED)
+def create_project(
+    request: Request,
+    req: ProjectCreateRequest,
+    current_user: UserPublic = Depends(require_operator),
+    db: Session = Depends(get_db_session),
+):
+    try:
+        repo_cfg = validate_repository_identity(req.repository)
+    except AllowlistError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    repo_row = RepositoryRegistry.upsert_allowlisted(
+        db,
+        slug=repo_cfg.slug,
+        owner_name=repo_cfg.owner,
+        repo_name=repo_cfg.name,
+        remote_url=repo_cfg.canonical_url,
+        language=repo_cfg.language,
+        package_manager=repo_cfg.package_identity,
+        test_runner=repo_cfg.test_framework,
+        license_spdx=repo_cfg.expected_license_spdx,
+        is_allowlisted=True,
+    )
+    existing = [
+        p
+        for p in ProjectRepository.list_for_owner(db, current_user.id)
+        if p.name == req.name
+    ]
+    if existing:
+        raise HTTPException(status_code=409, detail="Project name already exists")
+
+    project = ProjectRepository.create(
+        db,
+        owner_id=current_user.id,
+        repository_id=repo_row.id,
+        name=req.name,
+        description=req.description,
+        target_task_count=req.target_task_count,
+        config_overrides_json=req.config_overrides,
+    )
+    AuditService.record(
+        db,
+        actor_user_id=current_user.id,
+        action="project.created",
+        resource_type="project",
+        resource_id=project.id,
+        outcome="success",
+        request=request,
+        details={"repository": repo_cfg.slug, "name": project.name},
+    )
+    return _serialize_project(project)
+
+
+@forge_router.get("/projects")
+def list_projects(
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    rows = (
+        ProjectRepository.list_all(db)
+        if current_user.role == "admin"
+        else ProjectRepository.list_for_owner(db, current_user.id)
+    )
+    return {"projects": [_serialize_project(p) for p in rows]}
+
+
+@forge_router.get("/projects/{project_id}")
+def get_project(
+    project_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    project = authorize_project(db, project_id=project_id, actor=current_user, request=request)
+    return _serialize_project(project)
+
+
+@forge_router.patch("/projects/{project_id}")
+def update_project(
+    project_id: str,
+    request: Request,
+    req: ProjectUpdateRequest,
+    current_user: UserPublic = Depends(require_operator),
+    db: Session = Depends(get_db_session),
+):
+    project = authorize_project(db, project_id=project_id, actor=current_user, request=request)
+    if req.description is not None:
+        project.description = req.description
+    if req.target_task_count is not None:
+        project.target_task_count = req.target_task_count
+    db.flush()
+    AuditService.record(
+        db,
+        actor_user_id=current_user.id,
+        action="project.updated",
+        resource_type="project",
+        resource_id=project.id,
+        outcome="success",
+        request=request,
+    )
+    return _serialize_project(project)
+
+
+@forge_router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(
+    project_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_operator),
+    db: Session = Depends(get_db_session),
+):
+    project = authorize_project(db, project_id=project_id, actor=current_user, request=request)
+    AuditService.record(
+        db,
+        actor_user_id=current_user.id,
+        action="project.deleted",
+        resource_type="project",
+        resource_id=project.id,
+        outcome="success",
+        request=request,
+        details={"name": project.name},
+    )
+    db.delete(project)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ── Generation Jobs & Nested Tasks ────────────────────────────────────────────
+
+@forge_router.post("/projects/{project_id}/jobs", status_code=status.HTTP_201_CREATED)
+def create_generation_job(
+    project_id: str,
+    request: Request,
+    req: JobCreateRequest,
+    current_user: UserPublic = Depends(require_operator),
+    db: Session = Depends(get_db_session),
+):
+    project = authorize_project(db, project_id=project_id, actor=current_user, request=request)
+    job = JobRepository.create(
+        db,
+        project_id=project.id,
+        owner_id=project.owner_id,
+        snapshot_id=req.snapshot_id,
+        config_snapshot_json=req.config_snapshot,
+    )
+    AuditService.record(
+        db,
+        actor_user_id=current_user.id,
+        action="job.created",
+        resource_type="generation_job",
+        resource_id=job.id,
+        outcome="success",
+        request=request,
+        details={"project_id": str(project.id)},
+    )
+    return _serialize_job(job)
+
+
+@forge_router.get("/jobs/{job_id}")
+def get_generation_job(
+    job_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    job = authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    return _serialize_job(job)
+
+
+@forge_router.get("/jobs/{job_id}/tasks/{task_id}")
+def get_harbor_task(
+    job_id: str,
+    task_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    task = authorize_harbor_task(
+        db, job_id=job_id, task_id=task_id, actor=current_user, request=request
+    )
+    return {
+        "id": str(task.id),
+        "job_id": str(task.job_id),
+        "task_slug": task.task_slug,
+        "task_version": task.task_version,
+        "base_commit": task.base_commit,
+        "lint_passed": task.lint_passed,
+    }
+
+
+# ── Artifacts ─────────────────────────────────────────────────────────────────
+
+@forge_router.post("/projects/{project_id}/artifacts", status_code=status.HTTP_201_CREATED)
+def upload_project_artifact(
+    project_id: str,
+    request: Request,
+    req: ArtifactUploadRequest,
+    current_user: UserPublic = Depends(require_operator),
+    db: Session = Depends(get_db_session),
+):
+    if req.artifact_type not in ARTIFACT_TYPES:
+        raise HTTPException(status_code=422, detail="Unsupported artifact_type")
+    project = authorize_project(db, project_id=project_id, actor=current_user, request=request)
+    if req.job_id is not None:
+        authorize_job(db, job_id=req.job_id, actor=current_user, request=request)
+
+    store = ArtifactStore.from_settings()
+    try:
+        art = store.store_text(
+            db,
+            text=req.content,
+            logical_name=req.logical_name,
+            artifact_type=req.artifact_type,
+            owner_id=project.owner_id,
+            media_type=req.media_type,
+            project_id=project.id,
+            job_id=req.job_id,
+        )
+    except ArtifactSizeLimitError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid artifact: {exc}") from exc
+
+    AuditService.record(
+        db,
+        actor_user_id=current_user.id,
+        action="artifact.created",
+        resource_type="artifact",
+        resource_id=art.id,
+        outcome="success",
+        request=request,
+        details={"sha256": art.sha256, "artifact_type": art.artifact_type},
+    )
+    return {
+        "id": str(art.id),
+        "sha256": art.sha256,
+        "size_bytes": art.size_bytes,
+        "logical_name": art.logical_name,
+        "artifact_type": art.artifact_type,
+    }
+
+
+@forge_router.get("/artifacts/{artifact_id}")
+def download_artifact(
+    artifact_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    art_row = authorize_artifact(
+        db, artifact_id=artifact_id, actor=current_user, request=request
+    )
+    store = ArtifactStore.from_settings()
+    try:
+        record, data = store.retrieve_bytes(
+            db,
+            art_row.id,
+            actor_user_id=current_user.id,
+            is_admin=(current_user.role == "admin"),
+        )
+    except ArtifactAccessDeniedError as exc:
+        raise HTTPException(status_code=404, detail="Artifact not found") from exc
+    except ArtifactNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Artifact not found") from exc
+    except ArtifactIntegrityError as exc:
+        raise HTTPException(status_code=500, detail="Artifact integrity check failed") from exc
+
+    AuditService.record(
+        db,
+        actor_user_id=current_user.id,
+        action="artifact.accessed",
+        resource_type="artifact",
+        resource_id=record.id,
+        outcome="success",
+        request=request,
+    )
+    return Response(
+        content=data,
+        media_type=record.media_type,
+        headers={
+            "X-Artifact-SHA256": record.sha256,
+            "Content-Disposition": f'attachment; filename="{record.logical_name}"',
+        },
+    )
+
+
+@forge_router.delete("/artifacts/{artifact_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_artifact(
+    artifact_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_operator),
+    db: Session = Depends(get_db_session),
+):
+    art_row = authorize_artifact(
+        db, artifact_id=artifact_id, actor=current_user, request=request
+    )
+    store = ArtifactStore.from_settings()
+    store.delete_artifact(
+        db,
+        art_row.id,
+        actor_user_id=current_user.id,
+        is_admin=(current_user.role == "admin"),
+    )
+    AuditService.record(
+        db,
+        actor_user_id=current_user.id,
+        action="artifact.deleted",
+        resource_type="artifact",
+        resource_id=artifact_id,
+        outcome="success",
+        request=request,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ── Admin Management & Audit Logs ─────────────────────────────────────────────
+
+@forge_router.get("/admin/users")
+def admin_list_users(
+    _admin: UserPublic = Depends(require_admin),
+    db: Session = Depends(get_db_session),
+):
+    users = UserRepository.list_all(db)
+    return {
+        "users": [
+            {
+                "id": str(u.id),
+                "username": u.username,
+                "email": u.email,
+                "role": u.role,
+                "is_active": u.is_active,
+            }
+            for u in users
+        ]
+    }
+
+
+@forge_router.patch("/admin/users/{user_id}/role")
+def admin_update_user_role(
+    user_id: str,
+    request: Request,
+    req: RoleUpdateRequest,
+    admin: UserPublic = Depends(require_admin),
+    db: Session = Depends(get_db_session),
+):
+    if req.role not in USER_ROLES:
+        raise HTTPException(status_code=422, detail="Invalid role")
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    old_role = target.role
+    target.role = req.role
+    db.flush()
+    AuditService.record(
+        db,
+        actor_user_id=admin.id,
+        action="admin.role_changed",
+        resource_type="user",
+        resource_id=target.id,
+        outcome="success",
+        request=request,
+        details={"old_role": old_role, "new_role": req.role},
+    )
+    return {
+        "id": str(target.id),
+        "username": target.username,
+        "role": target.role,
+        "is_active": target.is_active,
+    }
+
+
+@forge_router.get("/admin/audit-logs")
+def admin_list_audit_logs(
+    limit: int = 100,
+    _admin: UserPublic = Depends(require_admin),
+    db: Session = Depends(get_db_session),
+):
+    safe_limit = max(1, min(limit, 500))
+    rows = AuditLogRepository.list_recent(db, limit=safe_limit)
+    return {
+        "audit_logs": [
+            {
+                "id": r.id,
+                "actor_user_id": str(r.actor_user_id) if r.actor_user_id else None,
+                "action": r.action,
+                "resource_type": r.resource_type,
+                "resource_id": r.resource_id,
+                "outcome": r.outcome,
+                "request_id": r.request_id,
+                "details": r.details_json,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
+    }

@@ -1,8 +1,10 @@
 # Web framework
 fastapi==0.109.2
 uvicorn==0.27.0
-pydantic==2.5.3
+pydantic==2.12.5
+pydantic-settings==2.15.0
 python-multipart==0.0.9
+PyYAML==6.0.3
 
 # HTTP client (used by dependency agent's real PyPI queries + AI clients)
 requests==2.31.0
@@ -15,6 +17,8 @@ slowapi==0.1.9
 
 # Database / persistence
 sqlalchemy==2.0.23
+alembic==1.13.2
+psycopg[binary]==3.3.4
 aiosqlite==0.20.0
 
 # Authentication
@@ -22,10 +26,10 @@ python-jose[cryptography]==3.3.0
 argon2-cffi==23.1.0
 
 # Structured logging
-structlog==24.1.0
+structlog==24.2.0
 
 # Real SAST (security agent)
-bandit==1.7.8
+bandit>=1.8.3
 
 # Real test execution (test runner agent)
 pytest==8.0.2
