@@ -976,27 +976,61 @@ class TaskRepository:
         db: Session,
         *,
         spec_id: str,
+        snapshot_id: Optional[str] = None,
         version: int = 1,
+        base_commit: Optional[str] = None,
+        plan_artifact_id: Optional[str] = None,
         patch_artifact_id: Optional[str] = None,
+        solve_sh_artifact_id: Optional[str] = None,
+        patch_sha256: Optional[str] = None,
         files_changed_json: Optional[list[str]] = None,
         lines_added: int = 0,
         lines_removed: int = 0,
         git_apply_clean: bool = False,
         sast_passed: bool = False,
+        verification_status: str = "pending",
+        verification_report_json: Optional[dict[str, Any]] = None,
+        repair_attempts: int = 0,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        llm_cost_usd: Optional[float] = None,
     ) -> ReferencePatch:
         patch = ReferencePatch(
             spec_id=spec_id,
+            snapshot_id=snapshot_id,
             version=version,
+            base_commit=base_commit,
+            plan_artifact_id=plan_artifact_id,
             patch_artifact_id=patch_artifact_id,
+            solve_sh_artifact_id=solve_sh_artifact_id,
+            patch_sha256=patch_sha256,
             files_changed_json=files_changed_json or [],
             lines_added=lines_added,
             lines_removed=lines_removed,
             git_apply_clean=git_apply_clean,
             sast_passed=sast_passed,
+            verification_status=verification_status,
+            verification_report_json=verification_report_json or {},
+            repair_attempts=repair_attempts,
+            provider=provider,
+            model=model,
+            llm_cost_usd=llm_cost_usd,
         )
         db.add(patch)
         db.flush()
         return patch
+
+    @staticmethod
+    def list_patches_for_job(db: Session, job_id: str) -> list[ReferencePatch]:
+        return list(
+            db.scalars(
+                select(ReferencePatch)
+                .join(FeatureSpecification, ReferencePatch.spec_id == FeatureSpecification.id)
+                .join(FeatureCandidate, FeatureSpecification.candidate_id == FeatureCandidate.id)
+                .where(FeatureCandidate.job_id == job_id)
+                .order_by(FeatureCandidate.rank_score.desc(), ReferencePatch.version.desc())
+            ).all()
+        )
 
     @staticmethod
     def create_test_suite(
@@ -1007,7 +1041,16 @@ class TaskRepository:
         fail_to_pass_json: Optional[list[str]] = None,
         pass_to_pass_json: Optional[list[str]] = None,
         test_files_artifact_id: Optional[str] = None,
+        test_sh_artifact_id: Optional[str] = None,
+        test_suite_sha256: Optional[str] = None,
         offline_policy_passed: bool = False,
+        differential_status: str = "pending",
+        criteria_mapping_json: Optional[dict[str, Any]] = None,
+        baseline_execution_json: Optional[dict[str, Any]] = None,
+        patched_execution_json: Optional[dict[str, Any]] = None,
+        selection_report_json: Optional[dict[str, Any]] = None,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> TestSuite:
         suite = TestSuite(
             patch_id=patch_id,
@@ -1015,11 +1058,33 @@ class TaskRepository:
             fail_to_pass_json=fail_to_pass_json or [],
             pass_to_pass_json=pass_to_pass_json or [],
             test_files_artifact_id=test_files_artifact_id,
+            test_sh_artifact_id=test_sh_artifact_id,
+            test_suite_sha256=test_suite_sha256,
             offline_policy_passed=offline_policy_passed,
+            differential_status=differential_status,
+            criteria_mapping_json=criteria_mapping_json or {},
+            baseline_execution_json=baseline_execution_json or {},
+            patched_execution_json=patched_execution_json or {},
+            selection_report_json=selection_report_json or {},
+            provider=provider,
+            model=model,
         )
         db.add(suite)
         db.flush()
         return suite
+
+    @staticmethod
+    def list_test_suites_for_job(db: Session, job_id: str) -> list[TestSuite]:
+        return list(
+            db.scalars(
+                select(TestSuite)
+                .join(ReferencePatch, TestSuite.patch_id == ReferencePatch.id)
+                .join(FeatureSpecification, ReferencePatch.spec_id == FeatureSpecification.id)
+                .join(FeatureCandidate, FeatureSpecification.candidate_id == FeatureCandidate.id)
+                .where(FeatureCandidate.job_id == job_id)
+                .order_by(FeatureCandidate.rank_score.desc(), TestSuite.version.desc())
+            ).all()
+        )
 
     @staticmethod
     def create_harbor_task(
@@ -1032,7 +1097,12 @@ class TaskRepository:
         test_suite_id: Optional[str] = None,
         task_version: int = 1,
         harbor_schema_version: str = "1.4",
+        harbor_version: Optional[str] = None,
+        package_dir: Optional[str] = None,
+        status: str = "pending",
         lint_passed: bool = False,
+        lint_report_json: Optional[dict[str, Any]] = None,
+        manifest_json: Optional[dict[str, Any]] = None,
         package_checksum_sha256: Optional[str] = None,
         package_artifact_id: Optional[str] = None,
     ) -> HarborTask:
@@ -1046,13 +1116,28 @@ class TaskRepository:
             task_version=task_version,
             base_commit=base_commit,
             harbor_schema_version=harbor_schema_version,
+            harbor_version=harbor_version,
+            package_dir=package_dir,
+            status=status,
             lint_passed=lint_passed,
+            lint_report_json=lint_report_json or {},
+            manifest_json=manifest_json or {},
             package_checksum_sha256=package_checksum_sha256,
             package_artifact_id=package_artifact_id,
         )
         db.add(task)
         db.flush()
         return task
+
+    @staticmethod
+    def list_harbor_tasks_for_job(db: Session, job_id: str) -> list[HarborTask]:
+        return list(
+            db.scalars(
+                select(HarborTask)
+                .where(HarborTask.job_id == job_id)
+                .order_by(HarborTask.task_slug.asc(), HarborTask.task_version.desc())
+            ).all()
+        )
 
     @staticmethod
     def record_validation_run(

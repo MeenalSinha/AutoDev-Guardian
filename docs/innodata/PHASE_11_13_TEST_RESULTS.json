@@ -1,0 +1,107 @@
+{
+  "audit_phase": "Phases 11-13 Implementation & Verification",
+  "branch": "repotask-forge-phases-11-13",
+  "alembic_head": "0004_phases_11_13_tasks",
+  "target_repository_verified": {
+    "slug": "pallets/click",
+    "release": "8.5.1",
+    "tasks_packaged": 5
+  },
+  "verification_mode_notes": {
+    "live_infrastructure_verified": [
+      "PostgreSQL 16 (postgres:16-alpine) + Alembic 0001..0004 (upgrade head + alembic check)",
+      "Redis 7 (redis:7-alpine) + Celery worker subprocess",
+      "Docker Engine non-root --network=none ExecutionRunner against real pallets/click 8.5.1 (5 tasks, Stages 1-12)",
+      "Harbor CLI 0.25.0 (harbor lint --json, TaskConfig schema 1.4, Task.is_valid_dir)"
+    ],
+    "recorded_fixture_verified": [
+      "LLMGateway plan, patch, and test generation responses via httpx.MockTransport in automated pytest suites"
+    ],
+    "not_verified_external": [
+      "Live paid LLM API calls against external providers (requires external credentials)",
+      "Online test_api.py::test_real_pypi_fetch (deselected for offline determinism)",
+      "Stage 13+ (nop_validation onward) — intentionally BLOCKED by Phases 11-13 scope"
+    ]
+  },
+  "suites": [
+    {
+      "name": "Phases 1-13 Full Backend Regression & Offline Suite (CI Job 2 Core)",
+      "command": "python -m pytest backend/tests/test_phase1_foundation.py backend/tests/test_phase2_persistence.py backend/tests/test_phase3_security.py backend/tests/test_phase1_3_audit.py backend/tests/test_phase4_orchestration.py backend/tests/test_phase5_repo_acquisition.py backend/tests/test_phase7_repo_intelligence.py backend/tests/test_phase8_llm_gateway.py backend/tests/test_phase9_discovery.py backend/tests/test_phase9_novelty.py backend/tests/test_phase10_spec_linter.py backend/tests/test_phase10_spec_generator.py backend/tests/test_phase7_10_e2e_click.py backend/tests/test_phase7_10_stress_audit.py backend/tests/test_phase11_patch_verifier.py backend/tests/test_phase11_patch_generator.py backend/tests/test_phase12_test_generator.py backend/tests/test_phase12_regression_and_differential.py backend/tests/test_phase13_harbor_packager.py backend/tests/test_offline.py -v --tb=short",
+      "passed": 115,
+      "failed": 0,
+      "skipped": 4,
+      "skipped_note": "PostgreSQL/Redis-gated tests automatically skipped without RTF_TEST_POSTGRES_URL / RTF_TEST_REDIS_URL",
+      "duration_sec": 352.7,
+      "status": "PASS"
+    },
+    {
+      "name": "Phases 11-13 5-Task CI-Safe E2E (SQLite)",
+      "command": "python -m pytest backend/tests/test_phase11_13_e2e_click.py -k ci_safe -v --tb=short",
+      "passed": 1,
+      "failed": 0,
+      "deselected": 2,
+      "duration_sec": 292.99,
+      "status": "PASS"
+    },
+    {
+      "name": "Phase 6 Policy & Fail-Closed Execution Runner (non-Docker host fallback check)",
+      "command": "python -m pytest backend/tests/test_phase6_execution_runner.py -k \"not live_docker\" -v --tb=short",
+      "passed": 2,
+      "failed": 0,
+      "deselected": 2,
+      "duration_sec": 4.0,
+      "status": "PASS"
+    },
+    {
+      "name": "Authenticated API Suite (offline filter)",
+      "command": "python -m pytest backend/tests/test_api.py -k \"not test_real_pypi_fetch\" -v --tb=short",
+      "passed": 60,
+      "failed": 0,
+      "deselected": 1,
+      "duration_sec": 30.0,
+      "status": "PASS"
+    },
+    {
+      "name": "Live PostgreSQL 16 + Alembic 0004 + Phases 11-13 5-Task E2E & SQLite ci_safe",
+      "command": "pytest backend/tests/test_phase11_13_e2e_click.py -k \"ci_safe or postgresql\" -v",
+      "passed": 2,
+      "failed": 0,
+      "deselected": 1,
+      "duration_sec": 590.16,
+      "status": "PASS"
+    },
+    {
+      "name": "Real Click 8.5.1 Stages 1-12 Live Docker + Harbor Lint E2E (5 Tasks)",
+      "command": "pytest backend/tests/test_phase11_13_e2e_click.py -k test_e2e_phases_1_to_12_real_click_docker_and_harbor_lint -v",
+      "passed": 1,
+      "failed": 0,
+      "deselected": 2,
+      "duration_sec": 948.35,
+      "status": "PASS"
+    },
+    {
+      "name": "Backend Static Compile Check",
+      "command": "python -m compileall -q backend/api backend/core backend/services backend/worker",
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    {
+      "name": "Backend Bandit SAST (-ll)",
+      "command": "python -m bandit -r backend/api backend/core backend/worker backend/services -ll",
+      "exit_code": 0,
+      "lines_scanned": 21922,
+      "high": 0,
+      "medium": 0,
+      "low": 55,
+      "status": "PASS"
+    },
+    {
+      "name": "Frontend Vitest & Vite Production Build",
+      "command": "npm --prefix frontend test -- --run && npm --prefix frontend run build",
+      "vitest_files_passed": 2,
+      "vitest_tests_passed": 6,
+      "vite_modules_transformed": 639,
+      "status": "PASS"
+    }
+  ]
+}

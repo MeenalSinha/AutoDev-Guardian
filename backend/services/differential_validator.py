@@ -1,0 +1,399 @@
+"""Differential Validator & Harbor `tests/test.sh` Reward Script Generator (Phase 12)."""
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from sqlalchemy.orm import Session
+
+from core.config import Settings, get_settings
+from core.path_manager import PathManager
+from services.baseline_service import parse_pytest_junit_xml, parse_pytest_summary_line
+from services.execution_runner import ExecutionRunner
+
+
+class DifferentialValidationError(RuntimeError):
+    """Raised when fail-to-pass or pass-to-pass differential validation fails."""
+
+
+@dataclass
+class DifferentialRunMetrics:
+    status: str
+    passed: int
+    failed: int
+    errors: int
+    skipped: int
+    total: int
+    execution_run_id: Optional[str] = None
+    reward_computed: int = 0
+    raw_summary: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class DifferentialValidationResult:
+    passed: bool
+    baseline_f2p: DifferentialRunMetrics
+    baseline_p2p: DifferentialRunMetrics
+    patched_f2p: DifferentialRunMetrics
+    patched_p2p: DifferentialRunMetrics
+    nop_reward: int
+    oracle_reward: int
+    errors: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "passed": self.passed,
+            "nop_reward": self.nop_reward,
+            "oracle_reward": self.oracle_reward,
+            "errors": list(self.errors),
+            "baseline": {
+                "fail_to_pass": self.baseline_f2p.__dict__,
+                "pass_to_pass": self.baseline_p2p.__dict__,
+            },
+            "patched": {
+                "fail_to_pass": self.patched_f2p.__dict__,
+                "pass_to_pass": self.patched_p2p.__dict__,
+            },
+        }
+
+
+def _rewrite_feature_nodeid_for_container(nodeid: str, feature_test_filenames: set[str]) -> str:
+    """Map repo-relative `tests/test_feat.py::fn` to Harbor mounted `/tests/test_feat.py::fn`."""
+    parts = nodeid.split("::", 1)
+    file_part = parts[0].replace("\\", "/").lstrip("/")
+    base_name = Path(file_part).name
+    if base_name in feature_test_filenames:
+        remapped = f"/tests/{base_name}"
+        return f"{remapped}::{parts[1]}" if len(parts) == 2 else remapped
+    return nodeid
+
+
+def render_harbor_test_sh(
+    *,
+    fail_to_pass: list[str],
+    pass_to_pass: list[str],
+    feature_test_files: list[str],
+) -> str:
+    """
+    Generate Harbor 0.25.0-compliant offline LF `tests/test.sh` computing exact reward.
+    No pip/network commands are emitted; writes numeric JSON to `/logs/verifier/reward.json`
+    and scalar 1/0 to `/logs/verifier/reward.txt`.
+    """
+    feat_names = {Path(p.replace("\\", "/")).name for p in feature_test_files}
+    f2p_targets = [
+        _rewrite_feature_nodeid_for_container(n, feat_names) for n in fail_to_pass
+    ]
+    p2p_targets = list(pass_to_pass)
+
+    f2p_args = " ".join(shlex.quote(t) for t in f2p_targets)
+    p2p_args = " ".join(shlex.quote(t) for t in p2p_targets)
+
+    lines = [
+        "#!/usr/bin/env bash",
+        "set -uo pipefail",
+        "",
+        "mkdir -p /logs/verifier",
+        'export PYTHONPATH="/workspace/src:/workspace:${PYTHONPATH:-}"',
+        "export PYTHONDONTWRITEBYTECODE=1",
+        "",
+        "F2P_RC=0",
+        "P2P_RC=0",
+        "",
+        "set +e",
+    ]
+    if f2p_targets:
+        lines.append(f"pytest -q --basetemp=/tmp/rtf_f2p {f2p_args}")
+        lines.append("F2P_RC=$?")
+    else:
+        lines.append("F2P_RC=1")
+
+    if p2p_targets:
+        lines.append(f"pytest -q --basetemp=/tmp/rtf_p2p {p2p_args}")
+        lines.append("P2P_RC=$?")
+
+    lines.extend(
+        [
+            "set -e",
+            "",
+            'if [ "${F2P_RC}" -eq 0 ] && [ "${P2P_RC}" -eq 0 ]; then',
+            "  REWARD=1",
+            "else",
+            "  REWARD=0",
+            "fi",
+            "",
+            'printf "%s\\n" "${REWARD}" > /logs/verifier/reward.txt',
+            'printf "{\\"reward\\": %s}\\n" "${REWARD}" > /logs/verifier/reward.json',
+            'printf "{\\"reward\\": %s, \\"f2p_exit_code\\": %s, \\"p2p_exit_code\\": %s}\\n" "${REWARD}" "${F2P_RC}" "${P2P_RC}" > /logs/verifier/verifier_details.json',
+            "exit 0",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def validate_harbor_test_sh(test_sh_text: str) -> list[str]:
+    errors: list[str] = []
+    if "\r" in test_sh_text:
+        errors.append("tests/test.sh contains CR/CRLF characters; LF-only is required.")
+    if not test_sh_text.startswith("#!/usr/bin/env bash\n"):
+        errors.append("tests/test.sh must begin with '#!/usr/bin/env bash'.")
+    if "/logs/verifier/reward.txt" not in test_sh_text or "/logs/verifier/reward.json" not in test_sh_text:
+        errors.append("tests/test.sh must write both /logs/verifier/reward.txt and /logs/verifier/reward.json.")
+    for forbidden in ("pip install", "curl ", "wget ", "git clone"):
+        if forbidden in test_sh_text:
+            errors.append(f"tests/test.sh contains forbidden runtime install/download command '{forbidden.strip()}'.")
+    return errors
+
+
+class DifferentialValidator:
+    """Verifies NOP (baseline: F2P fail & P2P pass) vs ORACLE (patched: F2P pass & P2P pass) in Docker."""
+
+    def __init__(
+        self,
+        *,
+        settings: Optional[Settings] = None,
+        execution_runner: Optional[ExecutionRunner] = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self.execution_runner = execution_runner or ExecutionRunner(settings=self.settings)
+        self.path_manager = PathManager.from_settings(self.settings)
+
+    @staticmethod
+    def _git(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        return subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            shell=False,
+            check=False,
+        )
+
+    def _run_subset_in_docker(
+        self,
+        *,
+        workspace_dir: Path,
+        nodeids: list[str],
+        junit_name: str,
+        db: Optional[Session],
+        job_id: Optional[str],
+        snapshot_id: Optional[str],
+        owner_id: Optional[str],
+        cancel_check: Optional[Callable[[], bool]],
+        heartbeat_callback: Optional[Callable[[], None]],
+    ) -> DifferentialRunMetrics:
+        if not nodeids:
+            return DifferentialRunMetrics(
+                status="skipped",
+                passed=0,
+                failed=0,
+                errors=0,
+                skipped=0,
+                total=0,
+                reward_computed=1,
+            )
+        quoted_nodes = " ".join(shlex.quote(n) for n in nodeids)
+        script = (
+            "mkdir -p /tmp/pybase .rtf_tmp && "
+            "python -m pip install --user --no-build-isolation --no-deps --no-index -e . >/tmp/install.log 2>&1 || "
+            "(cat /tmp/install.log >&2; exit 2); "
+            "set +e; "
+            f"pytest --basetemp=.rtf_tmp -q --junitxml={shlex.quote(junit_name)} {quoted_nodes}; "
+            "RC=$?; "
+            "set -e; "
+            "echo \"__RTF_SUBSET_RC__=${RC}\"; "
+            "exit 0"
+        )
+        run_res, copied = self.execution_runner.run_command(
+            command=["/bin/sh", "-ec", script],
+            workspace_src=workspace_dir,
+            db=db,
+            job_id=job_id,
+            snapshot_id=snapshot_id,
+            owner_id=owner_id,
+            timeout_sec=self.settings.regression_timeout_sec,
+            cancel_check=cancel_check,
+            heartbeat_callback=heartbeat_callback,
+            copy_out_relpaths=[junit_name],
+        )
+        if run_res.classification == "INFRASTRUCTURE_ERROR":
+            raise DifferentialValidationError(
+                f"infrastructure_error: Docker execution error during differential validation: {run_res.error_message}"
+            )
+        xml_bytes = copied.get(junit_name, b"")
+        counts = parse_pytest_junit_xml(xml_bytes.decode("utf-8", errors="replace"))
+        if counts is None:
+            counts = parse_pytest_summary_line(run_res.stdout)
+        return DifferentialRunMetrics(
+            status="passed" if (counts.failed == 0 and counts.errors == 0 and counts.total_collected > 0) else "failed",
+            passed=counts.passed,
+            failed=counts.failed,
+            errors=counts.errors,
+            skipped=counts.skipped,
+            total=counts.total_collected,
+            execution_run_id=run_res.execution_run_id,
+            reward_computed=1 if (counts.failed == 0 and counts.errors == 0 and counts.total_collected > 0) else 0,
+            raw_summary={
+                "classification": run_res.classification,
+                "stdout": run_res.stdout[-1500:],
+                "stderr": run_res.stderr[-1500:],
+            },
+        )
+
+    def validate_differential(
+        self,
+        *,
+        repo_path: Path,
+        base_commit: str,
+        diff_text: str,
+        test_files: dict[str, str],
+        fail_to_pass: list[str],
+        pass_to_pass: list[str],
+        db: Optional[Session] = None,
+        job_id: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        owner_id: Optional[str] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+        heartbeat_callback: Optional[Callable[[], None]] = None,
+    ) -> DifferentialValidationResult:
+        scope_dir = self.path_manager.get_temp_dir(
+            f"diffval_{uuid.uuid4().hex}", create=True
+        )
+        base_ws = scope_dir / "baseline"
+        patched_ws = scope_dir / "patched"
+        patch_file = scope_dir / "reference.patch"
+        norm_diff = diff_text.replace("\r\n", "\n").replace("\r", "\n")
+        if norm_diff and not norm_diff.endswith("\n"):
+            norm_diff += "\n"
+        patch_file.write_bytes(norm_diff.encode("utf-8"))
+
+        try:
+            # Build clean baseline copy with feature test files injected
+            shutil.copytree(
+                repo_path,
+                base_ws,
+                ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"),
+            )
+            for rel, code in test_files.items():
+                dest = self.path_manager.resolve_within(base_ws, rel)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(code.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+
+            # Build patched isolated clone -> checkout -> git apply -> copy feature tests
+            clone_proc = self._git(
+                ["clone", "--quiet", "--local", "--no-hardlinks", str(repo_path), str(patched_ws)],
+                cwd=scope_dir,
+            )
+            if clone_proc.returncode != 0:
+                raise DifferentialValidationError(
+                    f"Disposable clone failed in differential validator: {clone_proc.stderr.strip()}"
+                )
+            co_proc = self._git(["checkout", "--quiet", "--detach", base_commit], cwd=patched_ws)
+            if co_proc.returncode != 0:
+                raise DifferentialValidationError(
+                    f"Failed checkout '{base_commit}': {co_proc.stderr.strip()}"
+                )
+            app_proc = self._git(["apply", "--whitespace=nowarn", str(patch_file)], cwd=patched_ws)
+            if app_proc.returncode != 0:
+                raise DifferentialValidationError(
+                    f"Reference patch failed to apply in differential validator: {app_proc.stderr.strip()}"
+                )
+            for rel, code in test_files.items():
+                dest = self.path_manager.resolve_within(patched_ws, rel)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(code.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+
+            b_f2p = self._run_subset_in_docker(
+                workspace_dir=base_ws,
+                nodeids=fail_to_pass,
+                junit_name=".rtf_b_f2p.xml",
+                db=db,
+                job_id=job_id,
+                snapshot_id=snapshot_id,
+                owner_id=owner_id,
+                cancel_check=cancel_check,
+                heartbeat_callback=heartbeat_callback,
+            )
+            b_p2p = self._run_subset_in_docker(
+                workspace_dir=base_ws,
+                nodeids=pass_to_pass,
+                junit_name=".rtf_b_p2p.xml",
+                db=db,
+                job_id=job_id,
+                snapshot_id=snapshot_id,
+                owner_id=owner_id,
+                cancel_check=cancel_check,
+                heartbeat_callback=heartbeat_callback,
+            )
+            o_f2p = self._run_subset_in_docker(
+                workspace_dir=patched_ws,
+                nodeids=fail_to_pass,
+                junit_name=".rtf_o_f2p.xml",
+                db=db,
+                job_id=job_id,
+                snapshot_id=snapshot_id,
+                owner_id=owner_id,
+                cancel_check=cancel_check,
+                heartbeat_callback=heartbeat_callback,
+            )
+            o_p2p = self._run_subset_in_docker(
+                workspace_dir=patched_ws,
+                nodeids=pass_to_pass,
+                junit_name=".rtf_o_p2p.xml",
+                db=db,
+                job_id=job_id,
+                snapshot_id=snapshot_id,
+                owner_id=owner_id,
+                cancel_check=cancel_check,
+                heartbeat_callback=heartbeat_callback,
+            )
+
+            errors: list[str] = []
+            if b_f2p.total == 0 or (b_f2p.failed == 0 and b_f2p.errors == 0):
+                errors.append(
+                    f"NOP baseline check failed: expected fail_to_pass tests to fail on baseline, got passed={b_f2p.passed}/{b_f2p.total}."
+                )
+            if pass_to_pass and (b_p2p.failed > 0 or b_p2p.errors > 0 or b_p2p.total == 0):
+                errors.append(
+                    f"NOP baseline regression check failed: pass={b_p2p.passed}, fail={b_p2p.failed}, err={b_p2p.errors}."
+                )
+            if o_f2p.total == 0 or o_f2p.failed > 0 or o_f2p.errors > 0:
+                errors.append(
+                    f"ORACLE patched fail_to_pass check failed: pass={o_f2p.passed}/{o_f2p.total}, fail={o_f2p.failed}, err={o_f2p.errors}."
+                )
+            if pass_to_pass and (o_p2p.failed > 0 or o_p2p.errors > 0 or o_p2p.total == 0):
+                errors.append(
+                    f"ORACLE patched regression check failed: pass={o_p2p.passed}, fail={o_p2p.failed}, err={o_p2p.errors}."
+                )
+
+            nop_reward = 1 if (b_f2p.reward_computed == 1 and b_p2p.reward_computed == 1) else 0
+            oracle_reward = 1 if (o_f2p.reward_computed == 1 and o_p2p.reward_computed == 1) else 0
+            if nop_reward != 0:
+                errors.append("Expected simulated NOP reward == 0, got 1.")
+            if oracle_reward != 1:
+                errors.append("Expected simulated ORACLE reward == 1, got 0.")
+
+            return DifferentialValidationResult(
+                passed=(len(errors) == 0),
+                baseline_f2p=b_f2p,
+                baseline_p2p=b_p2p,
+                patched_f2p=o_f2p,
+                patched_p2p=o_p2p,
+                nop_reward=nop_reward,
+                oracle_reward=oracle_reward,
+                errors=errors,
+            )
+        finally:
+            self.path_manager.cleanup_temp_dir(scope_dir)

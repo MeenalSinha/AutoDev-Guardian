@@ -1084,3 +1084,221 @@ def get_job_specification_instruction(
         "content_sha256": spec.content_sha256,
         "instruction_md": raw.decode("utf-8"),
     }
+
+
+def _serialize_reference_patch(p) -> dict[str, Any]:
+    return {
+        "id": str(p.id),
+        "spec_id": str(p.spec_id),
+        "snapshot_id": str(p.snapshot_id) if p.snapshot_id else None,
+        "version": p.version,
+        "base_commit": p.base_commit,
+        "plan_artifact_id": str(p.plan_artifact_id) if p.plan_artifact_id else None,
+        "patch_artifact_id": str(p.patch_artifact_id) if p.patch_artifact_id else None,
+        "solve_sh_artifact_id": str(p.solve_sh_artifact_id) if p.solve_sh_artifact_id else None,
+        "patch_sha256": p.patch_sha256,
+        "files_changed": list(p.files_changed_json or []),
+        "lines_added": int(p.lines_added or 0),
+        "lines_removed": int(p.lines_removed or 0),
+        "git_apply_clean": bool(p.git_apply_clean),
+        "sast_passed": bool(p.sast_passed),
+        "verification_status": p.verification_status,
+        "verification_report": dict(p.verification_report_json or {}),
+        "repair_attempts": int(p.repair_attempts or 0),
+        "provider": p.provider,
+        "model": p.model,
+        "llm_cost_usd": p.llm_cost_usd,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+    }
+
+
+@forge_router.get("/jobs/{job_id}/patches")
+def list_job_patches(
+    job_id: str,
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_patches_for_job(db, job_id)
+    total = len(rows)
+    sliced = rows[offset : offset + limit]
+    return {
+        "job_id": job_id,
+        "count": len(sliced),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "patches": [_serialize_reference_patch(r) for r in sliced],
+    }
+
+
+@forge_router.get("/jobs/{job_id}/patches/{patch_id}")
+def get_job_patch(
+    job_id: str,
+    patch_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_patches_for_job(db, job_id)
+    patch = next((r for r in rows if str(r.id) == patch_id), None)
+    if patch is None:
+        raise HTTPException(status_code=404, detail="Reference patch not found.")
+    data = _serialize_reference_patch(patch)
+    if patch.patch_artifact_id:
+        store = ArtifactStore.from_settings(_req_settings(request))
+        _, raw = store.retrieve_bytes(
+            db,
+            str(patch.patch_artifact_id),
+            actor_user_id=current_user.id,
+            is_admin=(current_user.role == "admin"),
+        )
+        data["unified_diff"] = raw.decode("utf-8", errors="replace")
+    return data
+
+
+def _serialize_test_suite(s) -> dict[str, Any]:
+    return {
+        "id": str(s.id),
+        "patch_id": str(s.patch_id),
+        "version": s.version,
+        "fail_to_pass": list(s.fail_to_pass_json or []),
+        "pass_to_pass": list(s.pass_to_pass_json or []),
+        "test_files_artifact_id": str(s.test_files_artifact_id)
+        if s.test_files_artifact_id
+        else None,
+        "test_sh_artifact_id": str(s.test_sh_artifact_id) if s.test_sh_artifact_id else None,
+        "test_suite_sha256": s.test_suite_sha256,
+        "offline_policy_passed": bool(s.offline_policy_passed),
+        "differential_status": s.differential_status,
+        "criteria_mapping": dict(s.criteria_mapping_json or {}),
+        "baseline_execution": dict(s.baseline_execution_json or {}),
+        "patched_execution": dict(s.patched_execution_json or {}),
+        "selection_report": dict(s.selection_report_json or {}),
+        "provider": s.provider,
+        "model": s.model,
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+    }
+
+
+@forge_router.get("/jobs/{job_id}/test-suites")
+def list_job_test_suites(
+    job_id: str,
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_test_suites_for_job(db, job_id)
+    total = len(rows)
+    sliced = rows[offset : offset + limit]
+    return {
+        "job_id": job_id,
+        "count": len(sliced),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "test_suites": [_serialize_test_suite(r) for r in sliced],
+    }
+
+
+@forge_router.get("/jobs/{job_id}/test-suites/{suite_id}")
+def get_job_test_suite(
+    job_id: str,
+    suite_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_test_suites_for_job(db, job_id)
+    suite = next((r for r in rows if str(r.id) == suite_id), None)
+    if suite is None:
+        raise HTTPException(status_code=404, detail="Test suite not found.")
+    data = _serialize_test_suite(suite)
+    store = ArtifactStore.from_settings(_req_settings(request))
+    if suite.test_files_artifact_id:
+        _, raw = store.retrieve_bytes(
+            db,
+            str(suite.test_files_artifact_id),
+            actor_user_id=current_user.id,
+            is_admin=(current_user.role == "admin"),
+        )
+        data["test_bundle"] = raw.decode("utf-8", errors="replace")
+    if suite.test_sh_artifact_id:
+        _, sh_raw = store.retrieve_bytes(
+            db,
+            str(suite.test_sh_artifact_id),
+            actor_user_id=current_user.id,
+            is_admin=(current_user.role == "admin"),
+        )
+        data["test_sh"] = sh_raw.decode("utf-8", errors="replace")
+    return data
+
+
+def _serialize_harbor_task(t) -> dict[str, Any]:
+    return {
+        "id": str(t.id),
+        "job_id": str(t.job_id),
+        "candidate_id": str(t.candidate_id) if t.candidate_id else None,
+        "test_suite_id": str(t.test_suite_id) if t.test_suite_id else None,
+        "task_slug": t.task_slug,
+        "task_version": t.task_version,
+        "base_commit": t.base_commit,
+        "harbor_schema_version": t.harbor_schema_version,
+        "harbor_version": t.harbor_version,
+        "package_dir": t.package_dir,
+        "status": t.status,
+        "lint_passed": bool(t.lint_passed),
+        "lint_report": dict(t.lint_report_json or {}),
+        "manifest": dict(t.manifest_json or {}),
+        "package_checksum_sha256": t.package_checksum_sha256,
+        "package_artifact_id": str(t.package_artifact_id) if t.package_artifact_id else None,
+        "is_final_selected": bool(t.is_final_selected),
+        "created_at": t.created_at.isoformat() if t.created_at else None,
+    }
+
+
+@forge_router.get("/jobs/{job_id}/harbor-tasks")
+def list_job_harbor_tasks(
+    job_id: str,
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_harbor_tasks_for_job(db, job_id)
+    total = len(rows)
+    sliced = rows[offset : offset + limit]
+    return {
+        "job_id": job_id,
+        "count": len(sliced),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "harbor_tasks": [_serialize_harbor_task(r) for r in sliced],
+    }
+
+
+@forge_router.get("/jobs/{job_id}/harbor-tasks/{task_id}")
+def get_job_harbor_task(
+    job_id: str,
+    task_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    rows = TaskRepository.list_harbor_tasks_for_job(db, job_id)
+    task = next((r for r in rows if str(r.id) == task_id), None)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Harbor task not found.")
+    return _serialize_harbor_task(task)

@@ -1,17 +1,17 @@
 # Web framework
-fastapi==0.115.12
-uvicorn==0.27.0
+fastapi==0.141.1
+uvicorn==0.52.1
 pydantic==2.12.5
 pydantic-settings==2.15.0
 python-multipart==0.0.9
 PyYAML==6.0.3
 
 # HTTP client (used by dependency agent's real PyPI queries, AI clients, & FastAPI TestClient)
-requests==2.31.0
-httpx==0.27.2
+requests==2.34.2
+httpx==0.28.1
 
 # Configuration
-python-dotenv==1.0.1
+python-dotenv==1.2.2
 
 # Rate limiting
 slowapi==0.1.9
@@ -30,6 +30,10 @@ redis==5.0.7
 # Isolated container execution & safe XML parsing
 docker==7.1.0
 defusedxml==0.7.1
+
+# Harbor benchmark packaging & validation
+harbor==0.25.0
+tomli_w==1.2.0
 
 # Authentication
 python-jose[cryptography]==3.3.0

@@ -91,7 +91,7 @@
       "level": "mandatory",
       "planned_phases": [10, 11, 12, 13],
       "verification_method": "Structural validator + Harbor Task.is_valid_dir() + harbor lint.",
-      "status": "interface_verified"
+      "status": "verified_harbor_package_assembly"
     },
     {
       "id": "REQ-11",
@@ -118,7 +118,7 @@
       "level": "mandatory",
       "planned_phases": [12, 13, 14],
       "verification_method": "Unit and container tests on test.sh reward calculator.",
-      "status": "planned"
+      "status": "verified_phase12_test_sh_and_differential"
     },
     {
       "id": "REQ-14",
@@ -127,7 +127,7 @@
       "level": "mandatory",
       "planned_phases": [6, 10, 11, 12, 15],
       "verification_method": "Static AST/SAST scan + offline (--network=none) container test verification.",
-      "status": "planned"
+      "status": "verified_ast_and_bandit_phases_11_12"
     },
     {
       "id": "REQ-15",

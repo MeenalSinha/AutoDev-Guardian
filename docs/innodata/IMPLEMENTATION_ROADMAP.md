@@ -104,35 +104,35 @@
 - **Security:** Enforces **TB-4** (anti-leakage boundary).
 - **Completion Gate:** **PASSED**.
 
-### Phase 11 — Reference Patch (`solution/`) Generation & Patch Verification
+### Phase 11 — Reference Patch (`solution/`) Generation & Patch Verification **[COMPLETED]**
 - **Objective:** Generate clean unified `git diff` reference implementations against `base_commit` and verify applicability, syntax, and static safety.
-- **Scope:** `backend/services/patch_generator.py`, `backend/services/patch_verifier.py`.
-- **Tasks:** Generate unified diffs scoped to relevant modules; verify `git apply --check` on clean `base_commit` inside container; compile Python AST; run Bandit/AST safety scan rejecting network/credential/subprocess abuse (`REQ-14`); implement bounded repair loop on apply/syntax errors.
+- **Scope:** `backend/services/patch_generator.py`, `backend/services/patch_verifier.py`, `backend/services/offline_policy.py`, `backend/worker/stage_handlers_phase11_13.py` (Stage 9).
+- **Tasks:** Generate structured `ImplementationPlan` & unified diffs scoped to relevant modules; verify `git apply --check` on disposable git clones; compile Python AST & run AST delta offline/security checks (`REQ-14`); execute Docker `py_compile`; implement bounded repair loop preserving failed attempts; generate LF `solve.sh`.
 - **Dependencies:** Phases 6, 8, 10.
-- **Deliverables:** `PatchGenerator`, `PatchVerifier`, `solution/reference.patch`, `solution/solve.sh` (LF line endings).
-- **Testing:** Verification tests rejecting malformed diffs, path-traversal diffs (`../`), and patches introducing network/unsafe calls.
+- **Deliverables:** `PatchGenerator`, `PatchVerifier`, `solution/reference.patch`, `solution/solve.sh` (LF line endings), `PHASE_11_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase11_patch_verifier.py` (4 passed) & `test_phase11_patch_generator.py` (2 passed) rejecting malformed diffs, traversal/binary/symlink/test diffs, and unsafe imports.
 - **Security:** Mitigates **THR-03**, **THR-05**, **REQ-14**.
-- **Completion Gate:** Patches apply cleanly to `base_commit` and pass SAST/offline policy checks.
+- **Completion Gate:** **PASSED**.
 
-### Phase 12 — Feature Test & Regression Test (`fail_to_pass` / `pass_to_pass`) Generation
-- **Objective:** Generate thorough `pytest` feature tests, select relevant baseline regression tests, and verify differential behavior (`fail` on baseline, `pass` on patched).
-- **Scope:** `backend/services/test_generator.py`, `backend/services/regression_selector.py`.
-- **Tasks:** Generate `pytest` tests following Click's `CliRunner` conventions; enforce AST offline-test policy (no `requests`, `socket`, `httpx`, real credentials); verify feature tests **fail** on clean `base_commit` and **pass** on patched repo inside `--network=none` container; select regression tests via Phase 7 import/call-graph + core smoke tests; emit `tests/fail_to_pass.json`, `tests/pass_to_pass.json`, and offline `tests/test.sh` implementing exact competition reward formula (`REQ-13`).
+### Phase 12 — Feature Test & Regression Test (`fail_to_pass` / `pass_to_pass`) Generation **[COMPLETED]**
+- **Objective:** Generate thorough `pytest` feature tests from specifications alone, select impact-relevant baseline regression tests, and verify differential behavior (`fail` on baseline, `pass` on patched).
+- **Scope:** `backend/services/test_generator.py`, `backend/services/regression_selector.py`, `backend/services/differential_validator.py`, Stages 10–11 handlers.
+- **Tasks:** Generate independent `pytest` tests excluding patch diffs from prompts; enforce AST offline & anti-tautology policy; verify feature tests collect cleanly and fail on baseline inside `--network=none` containers; select verified baseline nodeids ranked by `RepoIntelligenceQuery` + `SymbolGraph.impact_radius`; emit offline LF `tests/test.sh` writing `/logs/verifier/reward.txt` & `reward.json` (`REQ-13`).
 - **Dependencies:** Phases 6, 7, 11.
-- **Deliverables:** `TestGenerator`, `RegressionSelector`, `test.sh` reward template.
-- **Testing:** Unit tests for reward script edge cases (regression fail -> `0.0`, partial feature pass -> `k/N`, full pass -> `1.0`, crash -> no reward file).
+- **Deliverables:** `TestGenerator`, `RegressionSelector`, `DifferentialValidator`, `PHASE_12_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase12_test_generator.py` (2 passed) & `test_phase12_regression_and_differential.py` (2 passed).
 - **Security:** Enforces **REQ-14** / **THR-05** (zero network/credentials in tests).
-- **Completion Gate:** Differential pre-check (`nop`-equivalent fails feature tests, `oracle`-equivalent passes all) succeeds in sandboxed runner.
+- **Completion Gate:** **PASSED**.
 
-### Phase 13 — Harbor `0.25.x` Task Packager
+### Phase 13 — Harbor `0.25.x` Task Packager **[COMPLETED]**
 - **Objective:** Assemble verified components into strict Harbor `0.25.x` task directories passing `harbor lint`.
-- **Scope:** `backend/services/harbor_packager.py`.
-- **Tasks:** Emit `instruction.md`, `task.toml` (`schema_version = "1.4"`, 40-char `base_commit`, license, `environment_mode = "shared"`, `[metadata.harbor.lint] ignore = ["shared-verifier"]`), `environment/Dockerfile` (cloning/copying verified commit + `pip install -e .` + `pytest`), `solution/solve.sh` + `solution/reference.patch`, and `tests/` (`test.sh`, `fail_to_pass.json`, `pass_to_pass.json`, test modules); enforce LF line endings; run `harbor lint --json` and `Task.is_valid_dir()`.
+- **Scope:** `backend/services/harbor_packager.py`, Stage 12 handler, `backend/alembic/versions/0004_phases_11_13_tasks.py`.
+- **Tasks:** Emit `instruction.md`, programmatic `tomli_w` `task.toml` (`schema_version = "1.4"`, 40-char `base_commit`, license, non-root `agent.user`, `environment_mode = "shared"`, `[metadata.harbor.lint] ignore = ["shared-verifier"]`), digest-pinned non-root `environment/Dockerfile`, `solution/`, and `tests/`; verify visibility separation; run real `harbor lint --json` and `Task.is_valid_dir()`.
 - **Dependencies:** Phases 10–12.
-- **Deliverables:** `HarborPackager` service, validated task folder generator.
-- **Testing:** Package schema tests asserting `harbor lint` exit code `0`, 40-char `base_commit`, LF endings on `.sh` files, and `no-network` Docker Desktop compatibility.
-- **Security:** Validates no secrets embedded in `task.toml` or `environment/`.
-- **Completion Gate:** Packaged task passes `harbor lint --json` with zero findings.
+- **Deliverables:** `HarborPackager` service, Alembic `0004`, 5 validated Click `8.5.1` Harbor task folders (`test_phase11_13_e2e_click.py`), `PHASE_13_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase13_harbor_packager.py` (3 passed) & 5-task live Click `8.5.1` Docker + Harbor E2E (`1 passed`, Stages 1–12 completed -> Stage 13 `BLOCKED`).
+- **Security:** Validates zero secrets, zero `.git` exposure, and zero test leakage into `environment/`.
+- **Completion Gate:** **PASSED**.
 
 ### Phase 14 — Automated Harbor NOP & ORACLE Validation Engine
 - **Objective:** Execute real `harbor run` validation passes (`-a nop` and `-a oracle`) and persist all logs and rewards.
