@@ -5,7 +5,6 @@ POST /api/auth/token    — OAuth2 password login, returns Bearer JWT
 POST /api/auth/register — policy-controlled user registration (never assigns admin)
 GET  /api/auth/me       — current authenticated user profile
 """
-from __future__ import annotations
 
 import logging
 from typing import Optional
@@ -53,7 +52,7 @@ class RegisterRequest(BaseModel):
 @limiter.limit("10/minute")
 def login(
     request: Request,
-    form: OAuth2PasswordRequestForm = Depends(),
+    form: OAuth2PasswordRequestForm = Depends(OAuth2PasswordRequestForm),
     db: Session = Depends(get_db_session),
 ):
     """Standard OAuth2 password flow. Returns a Bearer JWT."""

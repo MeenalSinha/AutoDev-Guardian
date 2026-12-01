@@ -101,5 +101,8 @@ def bootstrap_admin_user(
             outcome="success",
             details={"username": admin.username, "role": "admin"},
         )
+        # Commit while holding _BOOTSTRAP_LOCK / advisory lock so concurrent
+        # callers immediately see the committed admin before lock release.
+        db.commit()
         logger.info("Administrator account bootstrapped (username=%s, id=%s).", admin.username, admin.id)
         return admin

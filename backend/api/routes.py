@@ -4,8 +4,6 @@ FastAPI Routes — Authenticated, RBAC-protected, Ownership-Enforced Operational
 Every operational endpoint requires authentication (`require_active_user` or role
 guards via `require_operator`/`require_admin`) and enforces resource ownership.
 """
-from __future__ import annotations
-
 import asyncio
 import io
 import json

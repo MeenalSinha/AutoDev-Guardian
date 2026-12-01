@@ -6,8 +6,6 @@ JWT Authentication & Password Policy Layer.
 - Validated RBAC roles (`admin`, `operator`, `viewer`).
 - Never provides a hardcoded production secret or default admin password.
 """
-from __future__ import annotations
-
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
