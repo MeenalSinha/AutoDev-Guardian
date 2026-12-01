@@ -4,35 +4,35 @@
 
 ---
 
-### Phase 1 — Core Configuration, Secret Hygiene & Repo Isolation Foundation
+### Phase 1 — Core Configuration, Secret Hygiene & Repo Isolation Foundation **[COMPLETED]**
 - **Objective:** Eliminate hardcoded operational values, fix `.env` parent traversal, remove silent demo fallbacks, and enforce startup validation.
-- **Scope:** `backend/core/config.py` (`pydantic-settings`), `config/repositories.yaml`, `backend/main.py`, `backend/core/logging_config.py`.
+- **Scope:** `backend/core/config.py` (`pydantic-settings`), `backend/core/redaction.py`, `backend/core/repo_allowlist.py`, `backend/core/path_manager.py`, `config/repositories.yaml`, `backend/main.py`, `backend/core/logging_config.py`.
 - **Tasks:** Create typed `Settings` with `APP_ENV` profiles; fix `load_dotenv()` to target explicit path only; remove hardcoded `JWT_SECRET_KEY` / `DEFAULT_ADMIN_PASSWORD` / model names; add `structlog` secret-redaction processor and request-ID middleware.
 - **Dependencies:** Phase 0.
-- **Deliverables:** `Settings` module, `repositories.yaml` allowlist schema, updated `logging_config.py`, `.env.example`.
-- **Testing:** Unit tests verifying prod startup fails without strong `JWT_SECRET_KEY`, explicit `.env` loading, and secret redaction in logs.
-- **Security:** Remediates **SEC-03**, **SEC-04**, **SEC-05** (partial), **THR-06**.
-- **Completion Gate:** Zero hardcoded operational URLs/models/secrets in core config; all Phase 1 config tests pass.
+- **Deliverables:** `Settings` module, `repositories.yaml` allowlist schema, `PathManager`, `redaction.py`, updated `logging_config.py`, `.env.example`, `PHASE_1_COMPLETION_REPORT.md`.
+- **Testing:** Unit/integration tests (`test_phase1_foundation.py`) verifying prod startup fails without strong `JWT_SECRET_KEY`, explicit `.env` loading, symlink/traversal rejection, and secret redaction in logs.
+- **Security:** Remediated **SEC-03**, **SEC-04**, **SEC-05** (partial), **THR-06**.
+- **Completion Gate:** **PASSED** (`44 passed` across Phase 1 + offline tests).
 
-### Phase 2 — Database Layer, Migrations (Alembic) & Artifact Storage
+### Phase 2 — Database Layer, Migrations (Alembic) & Artifact Storage **[COMPLETED]**
 - **Objective:** Replace snippet-oriented SQLite tables and in-memory `PipelineState` with PostgreSQL/SQLAlchemy 2.0 schema, Alembic migrations, and content-addressed artifact storage.
-- **Scope:** `backend/core/database.py`, `alembic/`, `backend/core/artifacts.py`.
+- **Scope:** `backend/core/database.py`, `backend/core/models/`, `backend/core/repositories/`, `backend/alembic/`, `backend/core/artifacts.py`, `backend/core/state.py`.
 - **Tasks:** Implement models (`User`, `Project`, `Repository`, `RepositorySnapshot`, `BaselineVerification`, `GenerationJob`, `PipelineStage`, `FeatureCandidate`, `FeatureSpecification`, `ReferencePatch`, `TestSuite`, `HarborTask`, `ValidationRun`, `QualityReport`, `Artifact`, `AuditLog`); configure Alembic; implement `ArtifactStore` with SHA-256 verification and path-traversal protection.
 - **Dependencies:** Phase 1.
-- **Deliverables:** Alembic initial migration, ORM models + repositories, `ArtifactStore` service.
-- **Testing:** Migration up/down tests, foreign-key cascade tests, SHA-256 tamper-detection & path-escape rejection tests.
-- **Security:** Enforces canonical path containment (`THR-03`) and removes `String(8)` ID collisions.
-- **Completion Gate:** Clean migration on PostgreSQL & test DB; `PipelineState` in-memory cache removed.
+- **Deliverables:** Alembic initial migration (`0001_initial_repotask_schema.py`), ORM models + repositories, `ArtifactStore` service, `legacy_migration.py`, `PHASE_2_COMPLETION_REPORT.md`.
+- **Testing:** Migration up/down tests (SQLite + live PostgreSQL 16), foreign-key cascade tests, SHA-256 tamper-detection & concurrency tests (`test_phase2_persistence.py`).
+- **Security:** Enforces canonical path containment (`THR-03`) and replaces short `String(8)` IDs with UUIDs.
+- **Completion Gate:** **PASSED** on both SQLite and live PostgreSQL 16; `PipelineState` in-memory cache removed.
 
-### Phase 3 — Authentication, Authorization (RBAC) & Ownership Enforcement
+### Phase 3 — Authentication, Authorization (RBAC) & Ownership Enforcement **[COMPLETED]**
 - **Objective:** Close unauthenticated API exposure (`SEC-01`) and enforce role-based access control and resource ownership.
-- **Scope:** `backend/core/auth.py`, `backend/api/auth_routes.py`, `backend/api/dependencies.py`, `backend/core/audit.py`.
-- **Tasks:** Add `role` (`admin`, `operator`, `viewer`) to `User`; require `Depends(require_user)` on all non-health/auth routes; enforce `owner_id` checks on projects/jobs/artifacts; implement admin bootstrap CLI/env without plaintext password logging; add `AuditLog` writer; fix chunked body size enforcement.
+- **Scope:** `backend/core/auth.py`, `backend/api/auth_routes.py`, `backend/api/dependencies.py`, `backend/api/forge_routes.py`, `backend/api/routes.py`, `backend/core/audit.py`, `backend/core/bootstrap.py`, `backend/core/middleware.py`, `backend/manage.py`.
+- **Tasks:** Add `role` (`admin`, `operator`, `viewer`) to `User`; require `Depends(require_active_user)` on all non-health/auth routes; enforce `owner_id` checks on projects/jobs/tasks/artifacts/pipelines; implement admin bootstrap CLI without plaintext password logging; add `AuditLog` writer; enforce chunked body size limits.
 - **Dependencies:** Phase 2.
-- **Deliverables:** RBAC dependencies, ownership guards, audit logging middleware.
-- **Testing:** Integration tests verifying `401` on anonymous requests, `403` on cross-user access (IDOR) and insufficient role, `413` on chunked oversized payloads.
-- **Security:** Remediates **SEC-01**, **SEC-06** (ownership), **SEC-08** (body limit).
-- **Completion Gate:** 100% of operational API endpoints authenticated and ownership-tested.
+- **Deliverables:** RBAC dependencies, ownership guards, audit logging service, pure-ASGI body size & correlation middlewares, `PHASE_3_COMPLETION_REPORT.md`.
+- **Testing:** Integration tests (`test_phase3_security.py`) verifying `401` on anonymous requests, `404` on cross-user access (IDOR), `403` on insufficient role, `413` on Content-Length & chunked oversized payloads, and restart persistence.
+- **Security:** Remediated **SEC-01**, **SEC-06** (ownership), **SEC-08** (chunked body limit).
+- **Completion Gate:** **PASSED** (`57 passed` Phase 1–3 + offline, `60 passed` authenticated `test_api.py`).
 
 ### Phase 4 — Durable Job Queue & Worker Orchestration (Redis + Celery)
 - **Objective:** Replace daemon `threading.Thread` orchestration with durable Celery workers, Redis broker/pub-sub, stage checkpointing, and cancellation.

@@ -1,0 +1,547 @@
+"""
+Core relational ORM models for RepoTask Forge (16 domain entities).
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Optional
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from core.models.base import (
+    Base,
+    BigIntPKType,
+    JSONType,
+    TimestampMixin,
+    UUIDPrimaryKeyMixin,
+    UUIDStrType,
+    utcnow,
+)
+
+
+class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('admin', 'operator', 'viewer')", name="ck_users_role"),
+    )
+
+    username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="viewer", nullable=False, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_login: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    projects: Mapped[list["Project"]] = relationship(
+        back_populates="owner", cascade="all, delete-orphan"
+    )
+    generation_jobs: Mapped[list["GenerationJob"]] = relationship(back_populates="owner")
+    artifacts: Mapped[list["Artifact"]] = relationship(back_populates="owner")
+    audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="actor")
+    pipelines: Mapped[list["PipelineModel"]] = relationship(back_populates="owner")
+
+
+class Repository(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "repositories"
+
+    slug: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    owner_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    repo_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    remote_url: Mapped[str] = mapped_column(String(256), unique=True, nullable=False)
+    language: Mapped[str] = mapped_column(String(32), nullable=False)
+    package_manager: Mapped[str] = mapped_column(String(64), nullable=False)
+    test_runner: Mapped[str] = mapped_column(String(64), nullable=False)
+    license_spdx: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_allowlisted: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    projects: Mapped[list["Project"]] = relationship(back_populates="repository")
+    snapshots: Mapped[list["RepositorySnapshot"]] = relationship(
+        back_populates="repository", cascade="all, delete-orphan"
+    )
+
+
+class Project(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "projects"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'archived')", name="ck_projects_status"),
+        CheckConstraint("target_task_count >= 1 AND target_task_count <= 20", name="ck_projects_task_count"),
+        UniqueConstraint("owner_id", "name", name="uq_projects_owner_name"),
+        Index("ix_projects_owner_id", "owner_id"),
+    )
+
+    owner_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    repository_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("repositories.id", ondelete="RESTRICT"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    target_task_count: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    config_overrides_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+
+    owner: Mapped["User"] = relationship(back_populates="projects")
+    repository: Mapped["Repository"] = relationship(back_populates="projects")
+    generation_jobs: Mapped[list["GenerationJob"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    artifacts: Mapped[list["Artifact"]] = relationship(back_populates="project")
+
+
+class RepositorySnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "repository_snapshots"
+    __table_args__ = (
+        UniqueConstraint("repository_id", "commit_sha", name="uq_snapshot_repo_sha"),
+        Index("ix_snapshots_repository_id", "repository_id"),
+    )
+
+    repository_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False
+    )
+    git_ref: Mapped[str] = mapped_column(String(128), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    is_clean: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    repo_size_bytes: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    mirror_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    verified_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    repository: Mapped["Repository"] = relationship(back_populates="snapshots")
+    mirror_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[mirror_artifact_id]
+    )
+    baseline_verifications: Mapped[list["BaselineVerification"]] = relationship(
+        back_populates="snapshot", cascade="all, delete-orphan"
+    )
+    generation_jobs: Mapped[list["GenerationJob"]] = relationship(back_populates="snapshot")
+
+
+class BaselineVerification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "baseline_verifications"
+    __table_args__ = (
+        CheckConstraint("status IN ('passed', 'failed', 'errored')", name="ck_baseline_status"),
+        Index("ix_baseline_snapshot_id", "snapshot_id"),
+    )
+
+    snapshot_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("repository_snapshots.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    install_cmd: Mapped[str] = mapped_column(String(256), nullable=False)
+    test_cmd: Mapped[str] = mapped_column(String(256), nullable=False)
+    total_collected: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    passed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    skipped: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    xfailed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    duration_sec: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    nodeids_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    environment_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    verified_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    snapshot: Mapped["RepositorySnapshot"] = relationship(back_populates="baseline_verifications")
+    nodeids_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[nodeids_artifact_id]
+    )
+
+
+class GenerationJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "generation_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted')",
+            name="ck_generation_jobs_status",
+        ),
+        Index("ix_generation_jobs_project_id", "project_id"),
+        Index("ix_generation_jobs_owner_id", "owner_id"),
+        Index("ix_generation_jobs_status", "status"),
+    )
+
+    project_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    snapshot_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("repository_snapshots.id", ondelete="RESTRICT"), nullable=True
+    )
+    owner_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
+    celery_task_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    config_snapshot_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    llm_tokens_in: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    llm_tokens_out: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    llm_cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    project: Mapped["Project"] = relationship(back_populates="generation_jobs")
+    snapshot: Mapped[Optional["RepositorySnapshot"]] = relationship(back_populates="generation_jobs")
+    owner: Mapped["User"] = relationship(back_populates="generation_jobs")
+    stages: Mapped[list["PipelineStage"]] = relationship(
+        back_populates="job", cascade="all, delete-orphan", order_by="PipelineStage.stage_order"
+    )
+    candidates: Mapped[list["FeatureCandidate"]] = relationship(
+        back_populates="job", cascade="all, delete-orphan"
+    )
+    harbor_tasks: Mapped[list["HarborTask"]] = relationship(
+        back_populates="job", cascade="all, delete-orphan"
+    )
+    artifacts: Mapped[list["Artifact"]] = relationship(back_populates="job")
+
+
+class PipelineStage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "pipeline_stages"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'completed', 'failed', 'skipped', 'cancelled')",
+            name="ck_pipeline_stages_status",
+        ),
+        UniqueConstraint("job_id", "stage_name", name="uq_stage_job_name"),
+        Index("ix_pipeline_stages_job_id", "job_id"),
+    )
+
+    job_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    stage_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    stage_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    metrics_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    output_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    job: Mapped["GenerationJob"] = relationship(back_populates="stages")
+    output_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[output_artifact_id]
+    )
+
+
+class FeatureCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "feature_candidates"
+    __table_args__ = (
+        CheckConstraint(
+            "task_type IN ('feature', 'behavior_change')",
+            name="ck_feature_candidates_task_type",
+        ),
+        CheckConstraint(
+            "novelty_status IN ('pending', 'novel', 'duplicate', 'rejected_bugfix')",
+            name="ck_feature_candidates_novelty",
+        ),
+        Index("ix_feature_candidates_job_id", "job_id"),
+    )
+
+    job_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_subsystem: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_files_json: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    proposal_summary: Mapped[str] = mapped_column(Text, nullable=False)
+    task_type: Mapped[str] = mapped_column(String(32), default="feature", nullable=False)
+    novelty_status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    novelty_evidence_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    rank_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    selected_for_generation: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    job: Mapped["GenerationJob"] = relationship(back_populates="candidates")
+    specification: Mapped[Optional["FeatureSpecification"]] = relationship(
+        back_populates="candidate", uselist=False, cascade="all, delete-orphan"
+    )
+    harbor_tasks: Mapped[list["HarborTask"]] = relationship(back_populates="candidate")
+
+
+class FeatureSpecification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "feature_specifications"
+    __table_args__ = (
+        UniqueConstraint("candidate_id", "version", name="uq_spec_candidate_version"),
+        Index("ix_feature_specs_candidate_id", "candidate_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("feature_candidates.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    instruction_md_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    leakage_check_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    clarity_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    candidate: Mapped["FeatureCandidate"] = relationship(back_populates="specification")
+    instruction_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[instruction_md_artifact_id]
+    )
+    reference_patches: Mapped[list["ReferencePatch"]] = relationship(
+        back_populates="specification", cascade="all, delete-orphan"
+    )
+
+
+class ReferencePatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "reference_patches"
+    __table_args__ = (
+        UniqueConstraint("spec_id", "version", name="uq_patch_spec_version"),
+        Index("ix_reference_patches_spec_id", "spec_id"),
+    )
+
+    spec_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("feature_specifications.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    patch_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    files_changed_json: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    lines_added: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lines_removed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    git_apply_clean: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    sast_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    specification: Mapped["FeatureSpecification"] = relationship(back_populates="reference_patches")
+    patch_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[patch_artifact_id]
+    )
+    test_suites: Mapped[list["TestSuite"]] = relationship(
+        back_populates="reference_patch", cascade="all, delete-orphan"
+    )
+
+
+class TestSuite(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "test_suites"
+    __table_args__ = (
+        UniqueConstraint("patch_id", "version", name="uq_testsuite_patch_version"),
+        Index("ix_test_suites_patch_id", "patch_id"),
+    )
+
+    patch_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("reference_patches.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    fail_to_pass_json: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    pass_to_pass_json: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    test_files_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    offline_policy_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    reference_patch: Mapped["ReferencePatch"] = relationship(back_populates="test_suites")
+    test_files_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[test_files_artifact_id]
+    )
+    harbor_tasks: Mapped[list["HarborTask"]] = relationship(back_populates="test_suite")
+
+
+class HarborTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "harbor_tasks"
+    __table_args__ = (
+        UniqueConstraint("job_id", "task_slug", "task_version", name="uq_harbor_task_version"),
+        Index("ix_harbor_tasks_job_id", "job_id"),
+    )
+
+    job_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    candidate_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("feature_candidates.id", ondelete="SET NULL"), nullable=True
+    )
+    test_suite_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("test_suites.id", ondelete="SET NULL"), nullable=True
+    )
+    task_slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    task_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    base_commit: Mapped[str] = mapped_column(String(40), nullable=False)
+    harbor_schema_version: Mapped[str] = mapped_column(String(16), default="1.4", nullable=False)
+    lint_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    package_checksum_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    package_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    is_final_selected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    job: Mapped["GenerationJob"] = relationship(back_populates="harbor_tasks")
+    candidate: Mapped[Optional["FeatureCandidate"]] = relationship(back_populates="harbor_tasks")
+    test_suite: Mapped[Optional["TestSuite"]] = relationship(back_populates="harbor_tasks")
+    package_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[package_artifact_id]
+    )
+    validation_runs: Mapped[list["ValidationRun"]] = relationship(
+        back_populates="harbor_task", cascade="all, delete-orphan"
+    )
+    quality_report: Mapped[Optional["QualityReport"]] = relationship(
+        back_populates="harbor_task", uselist=False, cascade="all, delete-orphan"
+    )
+
+
+class ValidationRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "validation_runs"
+    __table_args__ = (
+        CheckConstraint("mode IN ('nop', 'oracle', 'mutation')", name="ck_validation_mode"),
+        CheckConstraint("status IN ('passed', 'failed', 'crashed')", name="ck_validation_status"),
+        Index("ix_validation_runs_task_id", "harbor_task_id"),
+    )
+
+    harbor_task_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("harbor_tasks.id", ondelete="CASCADE"), nullable=False
+    )
+    mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    harbor_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    cli_command: Mapped[str] = mapped_column(String(512), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    reward: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    exception_type: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    duration_sec: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    result_json_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    stdout_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    executed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    harbor_task: Mapped["HarborTask"] = relationship(back_populates="validation_runs")
+    result_json_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[result_json_artifact_id]
+    )
+    stdout_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[stdout_artifact_id]
+    )
+
+
+class QualityReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "quality_reports"
+    __table_args__ = (
+        CheckConstraint("verdict IN ('accepted', 'rejected')", name="ck_quality_verdict"),
+    )
+
+    harbor_task_id: Mapped[str] = mapped_column(
+        UUIDStrType,
+        ForeignKey("harbor_tasks.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+    mutation_total: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mutation_killed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mutation_kill_rate: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    rubric_scores_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    diversity_cluster_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    similarity_max: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    verdict: Mapped[str] = mapped_column(String(32), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+    harbor_task: Mapped["HarborTask"] = relationship(back_populates="quality_report")
+
+
+class Artifact(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "artifacts"
+    __table_args__ = (
+        CheckConstraint(
+            "artifact_type IN ('repo_snapshot', 'analysis_report', 'feature_spec', "
+            "'reference_patch', 'test_suite', 'harbor_package', 'validation_log', "
+            "'quality_report', 'evidence_bundle', 'pipeline_export', 'other')",
+            name="ck_artifacts_type",
+        ),
+        CheckConstraint(
+            "retention_policy IN ('retain', 'ephemeral', 'archived')",
+            name="ck_artifacts_retention",
+        ),
+        Index("ix_artifacts_sha256", "sha256"),
+        Index("ix_artifacts_owner_id", "owner_id"),
+        Index("ix_artifacts_project_id", "project_id"),
+        Index("ix_artifacts_job_id", "job_id"),
+    )
+
+    project_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
+    )
+    job_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType,
+        ForeignKey("generation_jobs.id", ondelete="SET NULL", use_alter=True, name="fk_artifacts_job_id"),
+        nullable=True,
+    )
+    owner_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    parent_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    artifact_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    logical_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    media_type: Mapped[str] = mapped_column(
+        String(128), default="application/octet-stream", nullable=False
+    )
+    retention_policy: Mapped[str] = mapped_column(String(32), default="retain", nullable=False)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    project: Mapped[Optional["Project"]] = relationship(back_populates="artifacts")
+    job: Mapped[Optional["GenerationJob"]] = relationship(back_populates="artifacts")
+    owner: Mapped["User"] = relationship(back_populates="artifacts")
+    parent_artifact: Mapped[Optional["Artifact"]] = relationship(remote_side="Artifact.id")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('success', 'denied', 'failure')", name="ck_audit_outcome"),
+        Index("ix_audit_logs_actor_user_id", "actor_user_id"),
+        Index("ix_audit_logs_action", "action"),
+        Index("ix_audit_logs_created_at", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPKType, primary_key=True, autoincrement=True)
+    actor_user_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    action: Mapped[str] = mapped_column(String(128), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(32), default="success", nullable=False)
+    request_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    details_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    actor: Mapped[Optional["User"]] = relationship(back_populates="audit_logs")

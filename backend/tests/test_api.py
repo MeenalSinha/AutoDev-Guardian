@@ -17,11 +17,30 @@ client = TestClient(app)
 
 @pytest.fixture(scope="module")
 def auth_token():
+    import uuid
+    from core.auth import create_user, get_user_by_username
+    from core.database import create_tables, get_db
+
+    create_tables()
+    uname = f"api_admin_{uuid.uuid4().hex[:8]}"
+    with get_db() as db:
+        if not get_user_by_username(db, uname):
+            create_user(
+                db,
+                uname,
+                f"{uname}@test.local",
+                "TestPass123!",
+                role="admin",
+            )
     r = client.post("/api/auth/token",
-        data={"username": "admin", "password": "TestPass123!"},
+        data={"username": uname, "password": "TestPass123!"},
         headers={"Content-Type": "application/x-www-form-urlencoded"})
     assert r.status_code == 200, f"Login failed: {r.text}"
     return r.json()["access_token"]
+
+@pytest.fixture(scope="module")
+def admin_username():
+    return None
 
 @pytest.fixture
 def auth_headers(auth_token):
@@ -35,8 +54,10 @@ def test_health():
     assert r.status_code == 200
     d = r.json()
     assert d["status"] == "ok"
-    assert "db" in d
-    assert "demo_mode" in d
+    assert "service" in d
+    assert "version" in d
+    assert "db" not in d
+    assert "demo_mode" not in d
 
 
 # ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -46,14 +67,14 @@ def test_login_success(auth_token):
 
 def test_login_wrong_password():
     r = client.post("/api/auth/token",
-        data={"username": "admin", "password": "wrong!"},
+        data={"username": "nonexistent_user_xyz", "password": "wrong!"},
         headers={"Content-Type": "application/x-www-form-urlencoded"})
     assert r.status_code == 401
 
 def test_me_authenticated(auth_headers):
     r = client.get("/api/auth/me", headers=auth_headers)
     assert r.status_code == 200
-    assert r.json()["username"] == "admin"
+    assert r.json()["role"] == "admin"
 
 def test_me_unauthenticated():
     assert client.get("/api/auth/me").status_code == 401
@@ -63,12 +84,17 @@ def test_register_and_login():
     u = f"user_{uuid.uuid4().hex[:6]}"
     r = client.post("/api/auth/register", json={"username": u, "email": f"{u}@t.com", "password": "Pass123!!"})
     assert r.status_code == 201
+    assert r.json()["role"] == "viewer"
     r2 = client.post("/api/auth/token", data={"username": u, "password": "Pass123!!"},
                      headers={"Content-Type": "application/x-www-form-urlencoded"})
     assert r2.status_code == 200
 
 def test_register_duplicate():
-    r = client.post("/api/auth/register", json={"username": "admin", "email": "x@x.com", "password": "Pass123!!"})
+    import uuid
+    u = f"dup_{uuid.uuid4().hex[:6]}"
+    r1 = client.post("/api/auth/register", json={"username": u, "email": f"{u}@x.com", "password": "Pass123!!"})
+    assert r1.status_code == 201
+    r = client.post("/api/auth/register", json={"username": u, "email": f"{u}@x.com", "password": "Pass123!!"})
     assert r.status_code == 409
 
 def test_register_short_password():
@@ -82,8 +108,8 @@ def test_register_invalid_username():
 
 # ─── Stats, Metrics, RAG ──────────────────────────────────────────────────────
 
-def test_stats():
-    r = client.get("/api/stats")
+def test_stats(auth_headers):
+    r = client.get("/api/stats", headers=auth_headers)
     assert r.status_code == 200
     d = r.json()
     assert "pipelines" in d
@@ -91,8 +117,8 @@ def test_stats():
     assert "total_deployed" in d
     assert "active_agents" in d
 
-def test_metrics():
-    r = client.get("/api/metrics")
+def test_metrics(auth_headers):
+    r = client.get("/api/metrics", headers=auth_headers)
     assert r.status_code == 200
     d = r.json()
     assert "system" in d
@@ -101,95 +127,100 @@ def test_metrics():
     assert "cpu_pct" in d["system"]
     assert "memory_pct" in d["system"]
 
-def test_agents_status():
-    r = client.get("/api/agents/status")
+def test_agents_status(auth_headers):
+    r = client.get("/api/agents/status", headers=auth_headers)
     assert r.status_code == 200
     d = r.json()
     assert "running_count" in d
     assert "agents" in d
 
-def test_rag_stats():
-    r = client.get("/api/rag/stats")
+def test_rag_stats(auth_headers):
+    r = client.get("/api/rag/stats", headers=auth_headers)
     assert r.status_code == 200
     assert r.json()["total_documents"] >= 7
 
-def test_rag_search_valid():
-    r = client.get("/api/rag/search?query=SQL+injection")
+def test_rag_search_valid(auth_headers):
+    r = client.get("/api/rag/search?query=SQL+injection", headers=auth_headers)
     assert r.status_code == 200
     assert isinstance(r.json()["results"], list)
 
-def test_rag_search_empty():
-    assert client.get("/api/rag/search?query=").status_code == 400
+def test_rag_search_empty(auth_headers):
+    assert client.get("/api/rag/search?query=", headers=auth_headers).status_code == 400
 
-def test_rag_search_top_k_too_large():
-    assert client.get("/api/rag/search?query=test&top_k=999").status_code == 400
+def test_rag_search_top_k_too_large(auth_headers):
+    assert client.get("/api/rag/search?query=test&top_k=999", headers=auth_headers).status_code == 400
 
 
 # ─── Pipelines ────────────────────────────────────────────────────────────────
 
-def test_list_pipelines():
-    r = client.get("/api/pipelines")
+def test_list_pipelines(auth_headers):
+    r = client.get("/api/pipelines", headers=auth_headers)
     assert r.status_code == 200
     assert "pipelines" in r.json()
 
-def test_start_pipeline_missing_body():
-    assert client.post("/api/pipeline/start", json={}).status_code == 422
+def test_start_pipeline_missing_body(auth_headers):
+    assert client.post("/api/pipeline/start", json={}, headers=auth_headers).status_code == 422
 
-def test_start_pipeline_too_short():
-    assert client.post("/api/pipeline/start", json={"feature_request": "short"}).status_code == 422
+def test_start_pipeline_too_short(auth_headers):
+    assert client.post("/api/pipeline/start", json={"feature_request": "short"}, headers=auth_headers).status_code == 422
 
-def test_start_pipeline_valid():
+def test_start_pipeline_valid(auth_headers):
     r = client.post("/api/pipeline/start",
-                    json={"feature_request": "Add JWT authentication with refresh token rotation"})
+                    json={"feature_request": "Add JWT authentication with refresh token rotation"},
+                    headers=auth_headers)
     assert r.status_code == 200
     d = r.json()
     assert "pipeline_id" in d
     assert d["status"] == "started"
     assert d["stages"] == 7
 
-def test_get_pipeline():
+def test_get_pipeline(auth_headers):
     r1 = client.post("/api/pipeline/start",
-                     json={"feature_request": "Implement paginated list endpoint for product catalog"})
+                     json={"feature_request": "Implement paginated list endpoint for product catalog"},
+                     headers=auth_headers)
     pid = r1.json()["pipeline_id"]
-    r2 = client.get(f"/api/pipeline/{pid}")
+    r2 = client.get(f"/api/pipeline/{pid}", headers=auth_headers)
     assert r2.status_code == 200
     d = r2.json()
     assert d["id"] == pid
     assert len(d["stages"]) == 7  # 7-stage pipeline
 
-def test_get_pipeline_not_found():
-    assert client.get("/api/pipeline/00000000").status_code == 404
+def test_get_pipeline_not_found(auth_headers):
+    assert client.get("/api/pipeline/00000000", headers=auth_headers).status_code == 404
 
-def test_pipeline_logs_with_since():
+def test_pipeline_logs_with_since(auth_headers):
     r1 = client.post("/api/pipeline/start",
-                     json={"feature_request": "Add rate limiting middleware to all public endpoints"})
+                     json={"feature_request": "Add rate limiting middleware to all public endpoints"},
+                     headers=auth_headers)
     pid = r1.json()["pipeline_id"]
-    r2 = client.get(f"/api/pipeline/{pid}/logs?since=0")
+    r2 = client.get(f"/api/pipeline/{pid}/logs?since=0", headers=auth_headers)
     assert r2.status_code == 200
     d = r2.json()
     assert "logs" in d
     assert "total" in d  # new field
 
-def test_pipeline_logs_not_found():
-    assert client.get("/api/pipeline/deadbeef/logs").status_code == 404
+def test_pipeline_logs_not_found(auth_headers):
+    assert client.get("/api/pipeline/deadbeef/logs", headers=auth_headers).status_code == 404
 
-def test_pipeline_cancel():
+def test_pipeline_cancel(auth_headers):
     r1 = client.post("/api/pipeline/start",
-                     json={"feature_request": "Build async file upload handler with S3 integration"})
+                     json={"feature_request": "Build async file upload handler with S3 integration"},
+                     headers=auth_headers)
     pid = r1.json()["pipeline_id"]
     import time; time.sleep(0.2)  # let pipeline start
-    r2 = client.post(f"/api/pipeline/{pid}/cancel")
+    r2 = client.post(f"/api/pipeline/{pid}/cancel", headers=auth_headers)
     assert r2.status_code == 200
     assert r2.json()["status"] == "cancellation_requested"
 
-def test_pipeline_cancel_not_found():
-    assert client.post("/api/pipeline/deadbeef/cancel").status_code == 404
+def test_pipeline_cancel_not_found(auth_headers):
+    assert client.post("/api/pipeline/deadbeef/cancel", headers=auth_headers).status_code == 404
 
-def test_pipeline_export():
+def test_pipeline_export(auth_headers):
     r1 = client.post("/api/pipeline/start",
-                     json={"feature_request": "Add background task queue for notification emails"})
+                     json={"feature_request": "Add background task queue for notification emails"},
+                     headers=auth_headers)
     pid = r1.json()["pipeline_id"]
-    r2 = client.get(f"/api/pipeline/{pid}/export")
+    r2 = client.get(f"/api/pipeline/{pid}/export", headers=auth_headers)
     assert r2.status_code == 200
     assert "application/zip" in r2.headers.get("content-type", "")
     assert len(r2.content) > 100  # non-empty ZIP
@@ -197,57 +228,60 @@ def test_pipeline_export():
 
 # ─── Research ─────────────────────────────────────────────────────────────────
 
-def test_research_sessions():
-    r = client.get("/api/research/sessions")
+def test_research_sessions(auth_headers):
+    r = client.get("/api/research/sessions", headers=auth_headers)
     assert r.status_code == 200
     assert "sessions" in r.json()
 
-def test_research_session_not_found():
-    assert client.get("/api/research/session/nonexistent").status_code == 404
+def test_research_session_not_found(auth_headers):
+    assert client.get("/api/research/session/nonexistent", headers=auth_headers).status_code == 404
 
-def test_research_trigger_bad_pipeline():
-    r = client.post("/api/research/trigger", json={"pipeline_id": "deadbeef", "num_iterations": 1})
+def test_research_trigger_bad_pipeline(auth_headers):
+    r = client.post("/api/research/trigger", json={"pipeline_id": "deadbeef", "num_iterations": 1}, headers=auth_headers)
     assert r.status_code == 404
 
-def test_research_trigger_valid():
+def test_research_trigger_valid(auth_headers):
     r1 = client.post("/api/pipeline/start",
-                     json={"feature_request": "Add async task queue for background email sending"})
+                     json={"feature_request": "Add async task queue for background email sending"},
+                     headers=auth_headers)
     pid = r1.json()["pipeline_id"]
-    r2 = client.post("/api/research/trigger", json={"pipeline_id": pid, "num_iterations": 1})
+    r2 = client.post("/api/research/trigger", json={"pipeline_id": pid, "num_iterations": 1}, headers=auth_headers)
     assert r2.status_code == 200
     assert "num_iterations" in r2.json()
 
 
 # ─── GitLab ───────────────────────────────────────────────────────────────────
 
-def test_gitlab_create_issue():
+def test_gitlab_create_issue(auth_headers):
     r = client.post("/api/gitlab/issue",
-                    json={"title": "Test Issue", "description": "Desc", "labels": ["test"]})
+                    json={"title": "Test Issue", "description": "Desc", "labels": ["test"]},
+                    headers=auth_headers)
     assert r.status_code == 200
     assert r.json()["issue"]["title"] == "Test Issue"
     assert r.json()["issue"]["mock"] is True
 
-def test_gitlab_list_mrs():
-    assert "merge_requests" in client.get("/api/gitlab/mrs").json()
+def test_gitlab_list_mrs(auth_headers):
+    assert "merge_requests" in client.get("/api/gitlab/mrs", headers=auth_headers).json()
 
-def test_gitlab_list_pipelines():
-    assert "pipelines" in client.get("/api/gitlab/pipelines").json()
+def test_gitlab_list_pipelines(auth_headers):
+    assert "pipelines" in client.get("/api/gitlab/pipelines", headers=auth_headers).json()
 
 
 # ─── Deployment ───────────────────────────────────────────────────────────────
 
-def test_deployment_status_no_artifact():
+def test_deployment_status_no_artifact(auth_headers):
     r1 = client.post("/api/pipeline/start",
-                     json={"feature_request": "Create user profile management API with CRUD operations"})
+                     json={"feature_request": "Create user profile management API with CRUD operations"},
+                     headers=auth_headers)
     pid = r1.json()["pipeline_id"]
-    r2 = client.get(f"/api/deploy/{pid}")
+    r2 = client.get(f"/api/deploy/{pid}", headers=auth_headers)
     assert r2.status_code == 200
     d = r2.json()
     assert "deployment_status" in d
     assert d["pipeline_id"] == pid
 
-def test_deployment_status_not_found():
-    assert client.get("/api/deploy/deadbeef").status_code == 404
+def test_deployment_status_not_found(auth_headers):
+    assert client.get("/api/deploy/deadbeef", headers=auth_headers).status_code == 404
 
 def test_deployment_agent_direct():
     """Test deployment agent runs and produces a valid Dockerfile."""
@@ -467,7 +501,28 @@ def test_argon2_hash_verify():
 # ─── Cleanup ──────────────────────────────────────────────────────────────────
 
 def test_zzz_cleanup():
-    db_path = os.getenv("DATABASE_URL", "").replace("sqlite:///./", "")
-    if db_path and os.path.exists(db_path):
-        os.remove(db_path)
+    import threading
+    import time
+    from core.database import engine
+
+    for t in threading.enumerate():
+        if t is not threading.main_thread() and t.is_alive() and (
+            t.name.startswith("pipeline-") or t.name.startswith("Thread-")
+        ):
+            t.join(timeout=5.0)
+
+    engine.dispose()
+    db_url = os.getenv("DATABASE_URL", "")
+    if db_url.startswith("sqlite:///"):
+        db_path = db_url.replace("sqlite:///./", "").replace("sqlite:///", "")
+        for suffix in ("", "-wal", "-shm"):
+            candidate = f"{db_path}{suffix}"
+            if candidate and os.path.exists(candidate):
+                for _ in range(5):
+                    try:
+                        os.remove(candidate)
+                        break
+                    except PermissionError:
+                        engine.dispose()
+                        time.sleep(0.2)
     assert True

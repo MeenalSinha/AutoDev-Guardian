@@ -1,114 +1,145 @@
 """
-AutoDev Guardian AI — FastAPI Application
+RepoTask Forge — FastAPI Application Entrypoint.
 
-Boot order is strict:
-1. load_dotenv() — must run before any module-level os.getenv()
-2. Logging setup
-3. lifespan context manager defined (DB init, seed, cache warm)
-4. App instantiated with lifespan
-5. Middleware and routers registered
+Boot order:
+1. Load & validate centralized Settings (explicit local `.env` only, no parent walk)
+2. Configure structured logging with secret redaction
+3. Define lifespan (PathManager roots, allowlist verification, DB health check)
+4. Instantiate FastAPI app with Request-ID correlation, ASGI request body size
+   limit (Content-Length + chunked streams), CORS, and rate limiting
+5. Register API, Forge, and Auth routers + limited public health endpoints
 """
-import os
-from contextlib import asynccontextmanager
-from dotenv import load_dotenv
-
-# ── 1. Environment — MUST be first ────────────────────────────────────────────
-load_dotenv(override=False)
-
-# ── 2. Logging ────────────────────────────────────────────────────────────────
-from core.logging_config import setup_logging
-setup_logging()
+from __future__ import annotations
 
 import logging
-logger = logging.getLogger(__name__)
+import re
+import uuid
+from contextlib import asynccontextmanager
 
-# ── 3. Remaining imports (env + logging are now configured) ───────────────────
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
-from api.routes import router as api_router
+from core.config import Settings, get_settings
+from core.logging_config import setup_logging
+from core.middleware import (
+    RequestBodySizeLimitMiddleware,
+    RequestCorrelationMiddleware,
+)
+from core.path_manager import PathManager
+from core.repo_allowlist import get_repository_allowlist
+
+# ── 1. Settings & Logging ─────────────────────────────────────────────────────
+settings = get_settings()
+setup_logging(settings)
+logger = logging.getLogger(__name__)
+
+# ── 2. Remaining imports (settings & logging configured) ──────────────────────
 from api.auth_routes import router as auth_router
-from core.database import create_tables
-from core.auth import seed_default_user
+from api.forge_routes import forge_router
+from api.routes import router as api_router
+from core.database import (
+    check_database_health,
+    configure_database,
+    create_tables,
+    dispose_database,
+)
 from core.state import state
 
-# ── 4. Lifespan — defined BEFORE app instantiation ───────────────────────────
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Startup and shutdown lifecycle."""
-    logger.info("Starting AutoDev Guardian AI...")
-    create_tables()
-    seed_default_user()
-    state.init_db()
-    logger.info("AutoDev Guardian AI ready.")
-    yield
-    logger.info("AutoDev Guardian AI shutting down.")
+def create_app(app_settings: Settings | None = None) -> FastAPI:
+    """Create and configure the FastAPI application from validated Settings."""
+    cfg = app_settings or get_settings()
 
-# ── 5. App ────────────────────────────────────────────────────────────────────
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        logger.info("Starting %s (%s)...", cfg.app_name, cfg.app_env)
+        logger.info("Configuration summary: %s", cfg.safe_summary())
+        PathManager.from_settings(cfg).ensure_base_directories()
+        get_repository_allowlist(cfg.repo_allowlist_path)
+        configure_database(cfg)
+        if cfg.app_env != "production":
+            create_tables()
+        health_info = check_database_health()
+        if not health_info["ok"]:
+            raise RuntimeError("Database connectivity check failed during startup.")
+        state.init_db()
+        logger.info("%s ready.", cfg.app_name)
+        yield
+        dispose_database()
+        logger.info("%s shutting down.", cfg.app_name)
 
-limiter = Limiter(key_func=get_remote_address)
+    limiter = Limiter(key_func=get_remote_address)
 
-ALLOWED_ORIGINS = os.getenv(
-    "ALLOWED_ORIGINS",
-    "http://localhost:3000,http://127.0.0.1:3000",
-).split(",")
+    application = FastAPI(
+        lifespan=lifespan,
+        title=cfg.app_name,
+        description="Automated, Repository-Aware Coding Benchmark and Task-Generation Platform",
+        version=cfg.app_version,
+        docs_url="/api/docs" if cfg.app_env != "production" else None,
+        redoc_url="/api/redoc" if cfg.app_env != "production" else None,
+    )
 
-app = FastAPI(
-    lifespan=lifespan,
-    title="AutoDev Guardian AI",
-    description="Autonomous, Secure, Self-Improving Software Engineer",
-    version="1.0.0",
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
-)
+    application.state.limiter = limiter
+    application.state.settings = cfg
+    application.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization", cfg.request_id_header],
+    )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
-)
+    application.add_middleware(
+        RequestBodySizeLimitMiddleware,
+        max_bytes=cfg.max_request_size_bytes,
+    )
+    application.add_middleware(
+        RequestCorrelationMiddleware,
+        header_name=cfg.request_id_header,
+    )
 
-MAX_REQUEST_SIZE = int(os.getenv("MAX_REQUEST_SIZE_BYTES", str(10 * 1024 * 1024)))
+    application.include_router(api_router, prefix="/api")
+    application.include_router(forge_router, prefix="/api")
+    application.include_router(auth_router, prefix="/api")
+
+    @application.get("/health")
+    def health():
+        """Public liveness endpoint — exposes no internal config or credentials."""
+        return {
+            "status": "ok",
+            "service": cfg.app_name,
+            "version": cfg.app_version,
+        }
+
+    @application.get("/health/ready")
+    def readiness():
+        """Public readiness endpoint — minimal status without infrastructure details."""
+        db_status = check_database_health()
+        if not db_status["ok"]:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "database": "unavailable"},
+            )
+        return {"status": "ready", "database": "ok"}
+
+    return application
 
 
-@app.middleware("http")
-async def limit_request_size(request: Request, call_next):
-    cl = request.headers.get("content-length")
-    if cl and int(cl) > MAX_REQUEST_SIZE:
-        return JSONResponse(status_code=413, content={"detail": "Request too large"})
-    return await call_next(request)
-
-
-# ── 6. Routers ────────────────────────────────────────────────────────────────
-
-app.include_router(api_router, prefix="/api")
-app.include_router(auth_router, prefix="/api")
-
-
-# ── 7. Health ─────────────────────────────────────────────────────────────────
-
-@app.get("/health")
-def health():
-    return {
-        "status": "ok",
-        "service": "AutoDev Guardian AI",
-        "version": "1.0.0",
-        "demo_mode": os.getenv("DEMO_MODE", "true").lower() == "true",
-        "gitlab_mock": os.getenv("GITLAB_MOCK", "true").lower() == "true",
-        "db": os.getenv("DATABASE_URL", "sqlite:///./autodev_guardian.db").split("://")[0],
-    }
+app = create_app(settings)
 
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+
+    uvicorn.run(
+        "main:app",
+        host=settings.host,
+        port=settings.port,
+        reload=settings.app_env == "development",
+    )

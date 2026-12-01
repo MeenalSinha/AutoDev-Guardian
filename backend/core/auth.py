@@ -1,46 +1,49 @@
 """
-JWT Authentication layer.
+JWT Authentication & Password Policy Layer.
 
-Passwords hashed with Argon2id (argon2-cffi) — winner of the Password Hashing
-Competition, recommended over bcrypt for new projects. No 72-byte length limit.
-
-Tokens signed with HS256 (python-jose). Expiry via JWT_EXPIRE_MINUTES env var.
-
-Default demo credentials created on first boot if no users exist:
-  username: admin  |  password: AdminPass123!
-  (Override via DEFAULT_ADMIN_PASSWORD env var)
+- Argon2id password hashing via `argon2-cffi`.
+- HS256 JWT signing via `python-jose`, driven strictly by centralized `Settings`.
+- Validated RBAC roles (`admin`, `operator`, `viewer`).
+- Never provides a hardcoded production secret or default admin password.
 """
-import os
-import uuid
+from __future__ import annotations
+
 import logging
-from datetime import datetime, timezone, timedelta
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError, VerificationError, InvalidHashError
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from core.config import get_settings
 from core.database import UserModel, get_db
+from core.models import USER_ROLES
 
 logger = logging.getLogger(__name__)
-
-# ─── Config ──────────────────────────────────────────────────────────────────
-
-SECRET_KEY = os.getenv(
-    "JWT_SECRET_KEY",
-    "CHANGE_ME_IN_PRODUCTION_use_openssl_rand_hex_32"
-)
-ALGORITHM = "HS256"
-EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
 
 # Argon2id with OWASP-recommended parameters (time=2, memory=64MB, parallelism=1)
 _ph = PasswordHasher(time_cost=2, memory_cost=65536, parallelism=1)
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token", auto_error=False)
+
+
+class PasswordPolicyError(ValueError):
+    """Raised when a password violates configured complexity/length rules."""
+
+
+def _jwt_config() -> tuple[str, str, int]:
+    settings = get_settings()
+    return (
+        settings.get_jwt_secret(),
+        settings.jwt_algorithm,
+        settings.jwt_expire_minutes,
+    )
 
 
 # ─── Pydantic schemas ─────────────────────────────────────────────────────────
@@ -55,10 +58,26 @@ class UserPublic(BaseModel):
     id: str
     username: str
     email: str
+    role: str
     is_active: bool
 
 
 # ─── Password helpers ─────────────────────────────────────────────────────────
+
+def validate_password_strength(password: str, *, min_length: Optional[int] = None) -> None:
+    """Validate password length and non-trivial content."""
+    required_len = (
+        min_length if min_length is not None else get_settings().password_min_length
+    )
+    if not isinstance(password, str) or len(password) < required_len:
+        raise PasswordPolicyError(
+            f"Password must be at least {required_len} characters long."
+        )
+    if len(password) > 128:
+        raise PasswordPolicyError("Password must not exceed 128 characters.")
+    if not password.strip() or len(set(password)) < 4:
+        raise PasswordPolicyError("Password is too weak or repetitive.")
+
 
 def hash_password(plain: str) -> str:
     """Hash password with Argon2id."""
@@ -75,22 +94,33 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 # ─── Token helpers ────────────────────────────────────────────────────────────
 
-def create_access_token(user_id: str, username: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=EXPIRE_MINUTES)
+def create_access_token(user_id: str, username: str, role: str = "viewer") -> str:
+    secret_key, algorithm, expire_minutes = _jwt_config()
+    now = datetime.now(timezone.utc)
+    expire = now + timedelta(minutes=expire_minutes)
     payload = {
-        "sub": user_id,
+        "sub": str(user_id),
         "username": username,
+        "role": role,
+        "type": "access",
+        "jti": uuid.uuid4().hex,
         "exp": expire,
-        "iat": datetime.now(timezone.utc),
+        "iat": now,
     }
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(payload, secret_key, algorithm=algorithm)
 
 
 def decode_token(token: str) -> Optional[dict]:
+    if not token:
+        return None
+    secret_key, algorithm, _ = _jwt_config()
     try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, secret_key, algorithms=[algorithm])
     except JWTError:
         return None
+    if not payload.get("sub"):
+        return None
+    return payload
 
 
 # ─── User management ──────────────────────────────────────────────────────────
@@ -103,52 +133,77 @@ def get_user_by_username(db: Session, username: str) -> Optional[UserModel]:
     )
 
 
+def get_user_by_email(db: Session, email: str) -> Optional[UserModel]:
+    return (
+        db.query(UserModel)
+        .filter(UserModel.email == email)
+        .first()
+    )
+
+
 def create_user(
-    db: Session, username: str, email: str, password: str
+    db: Session,
+    username: str,
+    email: str,
+    password: str,
+    *,
+    role: str = "viewer",
+    is_active: bool = True,
 ) -> dict:
-    """Returns a plain dict so callers are never exposed to a detached ORM instance."""
+    """Create a user with validated role and Argon2id password hash."""
+    if role not in USER_ROLES:
+        raise ValueError(f"Invalid role '{role}'. Must be one of {USER_ROLES}.")
+    validate_password_strength(password)
+    now = datetime.now(timezone.utc)
     user = UserModel(
         id=str(uuid.uuid4()),
         username=username,
         email=email,
         hashed_password=hash_password(password),
-        is_active=True,
-        created_at=datetime.now(timezone.utc),
+        role=role,
+        is_active=is_active,
+        created_at=now,
+        updated_at=now,
     )
     db.add(user)
     db.commit()
     db.refresh(user)
-    # Eagerly read scalars while session is open
-    return {"id": user.id, "username": user.username,
-            "email": user.email, "is_active": user.is_active}
+    return {
+        "id": str(user.id),
+        "username": user.username,
+        "email": user.email,
+        "role": user.role,
+        "is_active": user.is_active,
+    }
 
 
 def authenticate_user(
     db: Session, username: str, password: str
 ) -> Optional[dict]:
-    """Returns a plain dict so callers are never exposed to a detached ORM instance."""
+    """Authenticate an active user and update last_login without exposing ORM instance."""
     user = get_user_by_username(db, username)
-    if not user:
+    if not user or not user.is_active:
         return None
     if not verify_password(password, user.hashed_password):
         return None
     user.last_login = datetime.now(timezone.utc)
-    # Eagerly read scalars before commit() expires the instance
-    result = {"id": user.id, "username": user.username,
-              "email": user.email, "is_active": user.is_active}
+    result = {
+        "id": str(user.id),
+        "username": user.username,
+        "email": user.email,
+        "role": user.role,
+        "is_active": user.is_active,
+    }
     db.commit()
     return result
 
 
-# ─── FastAPI dependencies ─────────────────────────────────────────────────────
+# ─── FastAPI base dependencies ────────────────────────────────────────────────
 
 def get_current_user(
     token: str = Depends(oauth2_scheme),
 ) -> Optional[UserPublic]:
-    """
-    Returns authenticated user or None.
-    Use require_user() for routes that must be authenticated.
-    """
+    """Return authenticated active user from live DB record or None."""
     if not token:
         return None
     payload = decode_token(token)
@@ -159,9 +214,10 @@ def get_current_user(
         if not user or not user.is_active:
             return None
         return UserPublic(
-            id=user.id,
+            id=str(user.id),
             username=user.username,
             email=user.email,
+            role=user.role,
             is_active=user.is_active,
         )
 
@@ -169,29 +225,11 @@ def get_current_user(
 def require_user(
     current_user: Optional[UserPublic] = Depends(get_current_user),
 ) -> UserPublic:
-    """FastAPI dependency that raises 401 if no valid token is provided."""
-    if not current_user:
+    """FastAPI dependency raising 401 if unauthenticated or inactive."""
+    if not current_user or not current_user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return current_user
-
-
-# ─── First-boot admin seed ────────────────────────────────────────────────────
-
-def seed_default_user() -> None:
-    """Create default admin user on first boot if the users table is empty."""
-    default_password = os.getenv("DEFAULT_ADMIN_PASSWORD", "AdminPass123!")
-    try:
-        with get_db() as db:
-            if db.query(UserModel).count() == 0:
-                create_user(db, "admin", "admin@autodev.local", default_password)
-                logger.info(
-                    "Default admin created. username=admin password=%s "
-                    "(override via DEFAULT_ADMIN_PASSWORD env var)",
-                    default_password,
-                )
-    except Exception as exc:
-        logger.warning("Could not seed default user: %s", exc)

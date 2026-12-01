@@ -35,12 +35,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import pytest
 from core.database import create_tables
-from core.auth import seed_default_user
 
 
 def pytest_sessionstart():
     create_tables()
-    seed_default_user()
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -363,7 +361,13 @@ def test_mistral_demo_research_mock_returns_valid_json():
 # ── Cleanup ───────────────────────────────────────────────────────────────────
 
 def test_zzz_cleanup():
-    db_path = os.getenv("DATABASE_URL", "").replace("sqlite:///./", "")
-    if db_path and os.path.exists(db_path):
-        os.remove(db_path)
+    from core.database import engine
+    engine.dispose()
+    db_url = os.getenv("DATABASE_URL", "")
+    if db_url.startswith("sqlite:///"):
+        db_path = db_url.replace("sqlite:///./", "").replace("sqlite:///", "")
+        for suffix in ("", "-wal", "-shm"):
+            candidate = f"{db_path}{suffix}"
+            if candidate and os.path.exists(candidate):
+                os.remove(candidate)
     assert True

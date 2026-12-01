@@ -117,7 +117,10 @@ def _run_pytest(tmpdir: str, timeout: int = 30) -> dict:
     if os.path.exists(report_path):
         with open(report_path) as f:
             return json.load(f)
-    # Fallback: parse stdout
+    if result.returncode not in (0, 1):
+        err_msg = (result.stderr or result.stdout or "").strip()
+        raise RuntimeError(f"pytest exited with code {result.returncode}: {err_msg}")
+    # Fallback: parse stdout when pytest ran cleanly without json-report plugin
     return {
         "summary": {
             "passed": result.stdout.count(" PASSED"),
@@ -243,19 +246,8 @@ def run(pipeline_id: str, code: str) -> dict:
     # Real execution time measurement
     exec_ms = _measure_execution_time(impl_code)
 
-    # Coverage: only real number if pytest-cov available, otherwise null
+    # Coverage: do not fabricate approximate coverage; remain None unless real coverage is measured
     coverage_pct = None
-    try:
-        cov_check = subprocess.run(
-            [sys.executable, "-c", "import pytest_cov"],
-            capture_output=True, timeout=5
-        )
-        if cov_check.returncode == 0:
-            coverage_pct = round(
-                (passed / max(passed + failed, 1)) * 85 + 10, 1
-            )  # approximate from pass rate
-    except Exception:
-        pass
 
     total = passed + failed
     state.add_log(
