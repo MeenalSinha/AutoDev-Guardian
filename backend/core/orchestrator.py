@@ -1,57 +1,61 @@
 """
-Pipeline Orchestrator — Full 7-stage SDLC automation.
+DEPRECATED Legacy AutoDev-Guardian 7-Stage Pipeline Orchestrator.
 
-Stages (spec-compliant):
-  1. Feature Builder Agent     — code generation
-  2. Dependency Healer Agent   — real PyPI vulnerability healing
-  3. Security Triage Agent     — real bandit SAST
-  4. Test Runner               — real pytest execution
-  5. GitLab Workflow           — Issue → Branch → MR → CI Pipeline
-  6. Deployment Agent          — Dockerfile + health checks  ← NEW
-  7. Auto-Research Agent       — real timeit optimization loop
-
-Each stage is independently try/except guarded.
-Supports cancellation via state.is_cancelled(pid).
+Preserved ONLY for backward-compatible AutoDev-Guardian legacy snippet routes
+(`/api/pipeline/start`) in non-production environments. RepoTask Forge's
+18-stage benchmark generation pipeline lives strictly in `worker/coordinator.py`
+and MUST NEVER delegate to this legacy snippet orchestrator.
 """
+from __future__ import annotations
+
 import logging
 import threading
+import warnings
+from typing import Optional
 
-from core.state import state
-from gitlab.client import gitlab_client
-import agents.feature_agent as feature_agent
 import agents.dependency_agent as dependency_agent
+import agents.deployment_agent as deployment_agent
+import agents.feature_agent as feature_agent
+import agents.research_agent as research_agent
 import agents.security_agent as security_agent
 import agents.test_runner as test_runner
-import agents.research_agent as research_agent
-import agents.deployment_agent as deployment_agent
+from core.config import get_settings
+from core.state import state
+from gitlab.client import gitlab_client
 
 logger = logging.getLogger(__name__)
 
 
 def _check_cancel(pipeline_id: str, stage_name: str) -> bool:
-    """Returns True and marks stage if pipeline was cancelled."""
+    """Returns True and marks stage if legacy pipeline was cancelled."""
     if state.is_cancelled(pipeline_id):
         state.update_stage(pipeline_id, stage_name, "cancelled")
-        state.add_log(pipeline_id, "Orchestrator",
-                      f"Stage {stage_name} cancelled by user request", "warning")
+        state.add_log(
+            pipeline_id,
+            "Orchestrator",
+            f"Stage {stage_name} cancelled by user request",
+            "warning",
+        )
         return True
     return False
 
 
-def run_pipeline(pipeline_id: str, feature_request: str,
-                 requirements_txt: str = None):
-    """
-    Full 7-stage autonomous SDLC pipeline.
-    Runs in a daemon background thread.
-    """
+def execute_legacy_pipeline_sync(
+    pipeline_id: str,
+    feature_request: str,
+    requirements_txt: Optional[str] = None,
+) -> None:
+    """Run legacy 7-stage snippet workflow cleanly inside worker/legacy boundary."""
     state.set_pipeline_status(pipeline_id, "running")
-    state.add_log(pipeline_id, "Orchestrator",
-                  f"Pipeline started. Feature: {feature_request[:80]}...")
+    state.add_log(
+        pipeline_id,
+        "Orchestrator",
+        f"Legacy pipeline started. Feature: {feature_request[:80]}...",
+    )
 
     generated_code = "# Feature code could not be generated"
     test_result = {}
 
-    # ── Stage 1: Feature Builder ──────────────────────────────────────────────
     if _check_cancel(pipeline_id, "feature_agent"):
         return
     try:
@@ -66,7 +70,6 @@ def run_pipeline(pipeline_id: str, feature_request: str,
     finally:
         state.clear_running_agent(pipeline_id)
 
-    # ── Stage 2: Dependency Healer ────────────────────────────────────────────
     if _check_cancel(pipeline_id, "dependency_agent"):
         return
     try:
@@ -80,7 +83,6 @@ def run_pipeline(pipeline_id: str, feature_request: str,
     finally:
         state.clear_running_agent(pipeline_id)
 
-    # ── Stage 3: Security Triage ──────────────────────────────────────────────
     if _check_cancel(pipeline_id, "security_agent"):
         return
     try:
@@ -94,7 +96,6 @@ def run_pipeline(pipeline_id: str, feature_request: str,
     finally:
         state.clear_running_agent(pipeline_id)
 
-    # ── Stage 4: Test Runner ──────────────────────────────────────────────────
     if _check_cancel(pipeline_id, "test_runner"):
         return
     try:
@@ -108,15 +109,14 @@ def run_pipeline(pipeline_id: str, feature_request: str,
     finally:
         state.clear_running_agent(pipeline_id)
 
-    # ── Stage 5: GitLab Workflow ──────────────────────────────────────────────
     if _check_cancel(pipeline_id, "gitlab_mr"):
         return
     try:
-        state.add_log(pipeline_id, "Orchestrator",
-                      "Stage 5/7: GitLab Workflow (Issue → MR → Pipeline)")
+        state.add_log(
+            pipeline_id, "Orchestrator", "Stage 5/7: GitLab Workflow (Issue -> MR -> Pipeline)"
+        )
         state.set_running_agent(pipeline_id, "GitLab")
-        gitlab_client.simulate_full_workflow(
-            pipeline_id, feature_request, generated_code)
+        gitlab_client.simulate_full_workflow(pipeline_id, feature_request, generated_code)
     except Exception as exc:
         logger.exception("GitLab workflow failed: %s", exc)
         state.update_stage(pipeline_id, "gitlab_mr", "failed")
@@ -124,7 +124,6 @@ def run_pipeline(pipeline_id: str, feature_request: str,
     finally:
         state.clear_running_agent(pipeline_id)
 
-    # ── Stage 6: Deployment ───────────────────────────────────────────────────
     if _check_cancel(pipeline_id, "deployment_agent"):
         return
     try:
@@ -138,17 +137,20 @@ def run_pipeline(pipeline_id: str, feature_request: str,
     finally:
         state.clear_running_agent(pipeline_id)
 
-    # ── Stage 7: Auto-Research ────────────────────────────────────────────────
     if _check_cancel(pipeline_id, "research_agent"):
         return
     try:
-        state.add_log(pipeline_id, "Orchestrator",
-                      "Stage 7/7: Auto-Research Agent (self-improvement loop)")
+        state.add_log(
+            pipeline_id,
+            "Orchestrator",
+            "Stage 7/7: Auto-Research Agent (self-improvement loop)",
+        )
         state.set_running_agent(pipeline_id, "Auto-Research")
         res = research_agent.run(pipeline_id, generated_code, num_iterations=4)
         pct = res.get("total_improvement_pct", 0)
         state.add_log(
-            pipeline_id, "Orchestrator",
+            pipeline_id,
+            "Orchestrator",
             f"All 7 stages complete. Performance improved {pct}% via auto-research.",
             "success",
         )
@@ -159,18 +161,54 @@ def run_pipeline(pipeline_id: str, feature_request: str,
     finally:
         state.clear_running_agent(pipeline_id)
 
-    p = state.get_pipeline(pipeline_id)
-    if p:
-        logger.info("Pipeline %s done: %s", pipeline_id, p["status"])
+
+run_pipeline = execute_legacy_pipeline_sync
 
 
-def start_pipeline_async(pipeline_id: str, feature_request: str,
-                         requirements_txt: str = None) -> threading.Thread:
+def start_pipeline_async(
+    pipeline_id: str,
+    feature_request: str,
+    requirements_txt: Optional[str] = None,
+) -> Optional[threading.Thread]:
+    """
+    Dispatch legacy 7-stage pipeline.
+
+    - In `production`: daemon-thread fallback is forbidden; dispatches via Celery
+      if `legacy_orchestrator_use_celery=True`, otherwise raises `RuntimeError`.
+    - In `development`/`test`: dispatches via Celery when configured, or falls back
+      to legacy daemon compatibility mode with DeprecationWarning.
+    """
+    cfg = get_settings()
+    if cfg.legacy_orchestrator_use_celery:
+        from worker.celery_app import celery_app
+
+        celery_app.send_task(
+            "worker.run_legacy_pipeline",
+            kwargs={
+                "pipeline_id": pipeline_id,
+                "feature_request": feature_request,
+                "requirements_txt": requirements_txt,
+            },
+            queue=cfg.celery_default_queue,
+        )
+        return None
+
+    if cfg.app_env == "production":
+        raise RuntimeError(
+            "Legacy daemon-thread pipeline is disabled in production; "
+            "use durable 18-stage GenerationJob API (/api/projects/{project_id}/jobs)."
+        )
+
+    warnings.warn(
+        "Legacy 7-stage daemon orchestrator is deprecated; use Celery GenerationJob API.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     t = threading.Thread(
-        target=run_pipeline,
+        target=execute_legacy_pipeline_sync,
         args=(pipeline_id, feature_request, requirements_txt),
         daemon=True,
-        name=f"pipeline-{pipeline_id}",
+        name=f"legacy-pipeline-{pipeline_id}",
     )
     t.start()
     return t

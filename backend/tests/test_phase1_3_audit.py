@@ -500,7 +500,8 @@ async def test_request_body_size_middleware_asgi_edge_cases():
     assert st == 413
 
 
-def test_cross_phase_end_to_end_persistence_across_restart(tmp_path: Path):
+def test_cross_phase_end_to_end_persistence_across_restart(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("api.forge_routes.publish_outbox_entry", lambda *args, **kwargs: None)
     cfg = _make_cfg(tmp_path, "e2e_restart")
     configure_database(cfg)
     create_tables()

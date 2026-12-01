@@ -116,10 +116,17 @@ class RepositorySnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     git_ref: Mapped[str] = mapped_column(String(128), nullable=False)
     commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    tag_object_sha: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    commit_timestamp: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    package_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    license_spdx: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     is_clean: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     repo_size_bytes: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     mirror_artifact_id: Mapped[Optional[str]] = mapped_column(
         UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    verification_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
     )
     verified_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -138,7 +145,10 @@ class RepositorySnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class BaselineVerification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "baseline_verifications"
     __table_args__ = (
-        CheckConstraint("status IN ('passed', 'failed', 'errored')", name="ck_baseline_status"),
+        CheckConstraint(
+            "status IN ('passed', 'failed', 'errored', 'blocked')",
+            name="ck_baseline_status",
+        ),
         Index("ix_baseline_snapshot_id", "snapshot_id"),
     )
 
@@ -153,10 +163,16 @@ class BaselineVerification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     skipped: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     xfailed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    deselected: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     duration_sec: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     nodeids_artifact_id: Mapped[Optional[str]] = mapped_column(
         UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
     )
+    report_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    failure_classification: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    failure_details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     environment_json: Mapped[dict[str, Any]] = mapped_column(
         JSONType, default=dict, nullable=False
     )
@@ -167,6 +183,9 @@ class BaselineVerification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     snapshot: Mapped["RepositorySnapshot"] = relationship(back_populates="baseline_verifications")
     nodeids_artifact: Mapped[Optional["Artifact"]] = relationship(
         foreign_keys=[nodeids_artifact_id]
+    )
+    report_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[report_artifact_id]
     )
 
 
@@ -193,6 +212,12 @@ class GenerationJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
     celery_task_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    cancel_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    worker_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    lease_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    recovery_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     config_snapshot_json: Mapped[dict[str, Any]] = mapped_column(
         JSONType, default=dict, nullable=False
     )
@@ -208,6 +233,12 @@ class GenerationJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     owner: Mapped["User"] = relationship(back_populates="generation_jobs")
     stages: Mapped[list["PipelineStage"]] = relationship(
         back_populates="job", cascade="all, delete-orphan", order_by="PipelineStage.stage_order"
+    )
+    outbox_messages: Mapped[list["JobOutbox"]] = relationship(
+        back_populates="job", cascade="all, delete-orphan"
+    )
+    logs: Mapped[list["JobLog"]] = relationship(
+        back_populates="job", cascade="all, delete-orphan", order_by="JobLog.id"
     )
     candidates: Mapped[list["FeatureCandidate"]] = relationship(
         back_populates="job", cascade="all, delete-orphan"
@@ -236,6 +267,11 @@ class PipelineStage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     stage_order: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_retries: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    worker_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    lease_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    failure_classification: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     metrics_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     output_artifact_id: Mapped[Optional[str]] = mapped_column(
@@ -545,3 +581,115 @@ class AuditLog(Base):
     )
 
     actor: Mapped[Optional["User"]] = relationship(back_populates="audit_logs")
+
+
+class JobOutbox(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Transactional outbox ensuring reliable Celery/Redis job dispatch."""
+
+    __tablename__ = "job_outbox"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'published', 'failed')",
+            name="ck_job_outbox_status",
+        ),
+        UniqueConstraint("idempotency_key", name="uq_job_outbox_idempotency"),
+        Index("ix_job_outbox_status_next", "status", "next_attempt_at"),
+        Index("ix_job_outbox_job_id", "job_id"),
+    )
+
+    job_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    task_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    queue_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    celery_task_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    job: Mapped["GenerationJob"] = relationship(back_populates="outbox_messages")
+
+
+class JobLog(Base):
+    """Durable, secret-redacted operational log stream for GenerationJobs."""
+
+    __tablename__ = "job_logs"
+    __table_args__ = (
+        Index("ix_job_logs_job_id", "job_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPKType, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    stage_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    level: Mapped[str] = mapped_column(String(16), default="INFO", nullable=False)
+    source: Mapped[str] = mapped_column(String(64), default="coordinator", nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    details_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    job: Mapped["GenerationJob"] = relationship(back_populates="logs")
+
+
+class ExecutionRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Isolated Docker container execution record with verified security/resource telemetry."""
+
+    __tablename__ = "execution_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'succeeded', 'failed', 'timed_out', 'cancelled', 'blocked', 'infrastructure_error')",
+            name="ck_execution_runs_status",
+        ),
+        CheckConstraint(
+            "cleanup_status IN ('pending', 'cleaned', 'orphan_cleaned', 'cleanup_failed')",
+            name="ck_execution_runs_cleanup",
+        ),
+        Index("ix_execution_runs_job_id", "job_id"),
+        Index("ix_execution_runs_snapshot_id", "snapshot_id"),
+        Index("ix_execution_runs_status", "status"),
+    )
+
+    job_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="SET NULL"), nullable=True
+    )
+    snapshot_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("repository_snapshots.id", ondelete="SET NULL"), nullable=True
+    )
+    owner_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    container_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    image_ref: Mapped[str] = mapped_column(String(256), nullable=False)
+    profile_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    command_json: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="running", nullable=False)
+    failure_classification: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    exit_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    timed_out: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    cleanup_status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    resource_profile_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    environment_metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    stdout_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    stderr_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_sec: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)

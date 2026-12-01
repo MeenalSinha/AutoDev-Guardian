@@ -1,0 +1,84 @@
+{
+  "generated_at": "2026-12-01T12:57:00+00:00",
+  "branch": "repotask-forge-phases-4-6",
+  "phases_verified": [4, 5, 6],
+  "static_checks": {
+    "compileall": "passed",
+    "bandit_sast_medium_high": {
+      "targets": ["api", "core", "worker", "services"],
+      "lines_scanned": 11056,
+      "medium_issues": 0,
+      "high_issues": 0
+    },
+    "hardcoding_scan": {
+      "violations": 0
+    }
+  },
+  "suites": {
+    "offline_phases_1_to_4_and_audit": {
+      "files": [
+        "tests/test_phase1_foundation.py",
+        "tests/test_phase2_persistence.py",
+        "tests/test_phase3_security.py",
+        "tests/test_phase1_3_audit.py",
+        "tests/test_phase4_orchestration.py",
+        "tests/test_offline.py"
+      ],
+      "passed": 73,
+      "skipped": 3,
+      "failed": 0,
+      "skipped_reason": "Live PostgreSQL and Redis E2E tests executed in live infrastructure runs"
+    },
+    "authenticated_api_offline_filter": {
+      "file": "tests/test_api.py",
+      "filter": "not test_real_pypi_fetch",
+      "passed": 60,
+      "deselected": 1,
+      "failed": 0
+    },
+    "phase5_phase6_and_coordinator_docker_e2e": {
+      "files": [
+        "tests/test_phase5_repo_acquisition.py",
+        "tests/test_phase6_execution_runner.py",
+        "tests/test_phase5_6_e2e_click.py"
+      ],
+      "passed": 10,
+      "failed": 0
+    },
+    "live_postgresql_16_and_alembic": {
+      "head_revision": "0002_phases_4_6_runner",
+      "alembic_check": "No new upgrade operations detected.",
+      "passed": 2,
+      "deselected": 18,
+      "failed": 0
+    },
+    "live_redis_7_and_celery_worker_e2e": {
+      "file": "tests/test_phase4_orchestration.py",
+      "filter": "live_redis",
+      "passed": 1,
+      "deselected": 5,
+      "failed": 0
+    },
+    "frontend": {
+      "vitest_passed": 6,
+      "vitest_failed": 0,
+      "vite_build_modules": 639
+    }
+  },
+  "live_click_8_5_1_baseline": {
+    "repository": "pallets/click",
+    "git_ref": "8.5.1",
+    "commit_sha": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+    "tag_object_sha": "57292a92a56908efe3fd1e5bfaaea4a658181aa8",
+    "package_version": "8.5.1",
+    "runner_image": "repotask-forge/python-click-runner:3.12",
+    "total_collected": 2459,
+    "passed": 2434,
+    "failed": 0,
+    "skipped": 24,
+    "xfailed": 1,
+    "deselected": 31000,
+    "duration_sec": 25.042,
+    "report_file": "docs/innodata/BASELINE_TEST_RESULTS.json"
+  }
+}

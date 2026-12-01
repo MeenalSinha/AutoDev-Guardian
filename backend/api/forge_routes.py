@@ -5,7 +5,7 @@ Tasks, Artifacts, and Admin Management).
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from api.dependencies import (
@@ -38,11 +38,17 @@ from core.repo_allowlist import (
 )
 from core.repositories import (
     AuditLogRepository,
+    JobLogRepository,
     JobRepository,
+    OutboxRepository,
     ProjectRepository,
     RepositoryRegistry,
     UserRepository,
 )
+from worker.cancellation import signal_redis_cancellation
+from worker.celery_app import get_worker_health
+from worker.dag import STAGE_BY_ID, ordered_stage_ids
+from worker.outbox import OutboxDispatchError, publish_outbox_entry
 
 forge_router = APIRouter(tags=["forge"])
 
@@ -74,6 +80,17 @@ class JobCreateRequest(BaseModel):
     snapshot_id: Optional[str] = None
     config_snapshot: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("config_snapshot")
+    @classmethod
+    def _reject_internal_fixture_keys(cls, v: dict[str, Any]) -> dict[str, Any]:
+        forbidden = {"local_fixture_path", "allow_local_fixture"}
+        present = forbidden.intersection(v.keys())
+        if present:
+            raise ValueError(
+                f"Internal fixture override keys are forbidden via API: {sorted(present)}."
+            )
+        return v
+
 
 class ArtifactUploadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -91,6 +108,12 @@ class RoleUpdateRequest(BaseModel):
     role: Literal["admin", "operator", "viewer"]
 
 
+class JobCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Optional[str] = Field(None, max_length=500)
+
+
 def _serialize_project(project) -> dict[str, Any]:
     return {
         "id": str(project.id),
@@ -104,15 +127,41 @@ def _serialize_project(project) -> dict[str, Any]:
     }
 
 
-def _serialize_job(job) -> dict[str, Any]:
+def _serialize_stage(stage) -> dict[str, Any]:
     return {
+        "id": str(stage.id),
+        "stage_name": stage.stage_name,
+        "stage_order": stage.stage_order,
+        "status": stage.status,
+        "attempt_count": stage.attempt_count,
+        "max_retries": stage.max_retries,
+        "failure_classification": stage.failure_classification,
+        "error_message": stage.error_message,
+        "output_artifact_id": str(stage.output_artifact_id) if stage.output_artifact_id else None,
+        "metrics": stage.metrics_json,
+        "started_at": stage.started_at.isoformat() if stage.started_at else None,
+        "finished_at": stage.finished_at.isoformat() if stage.finished_at else None,
+    }
+
+
+def _serialize_job(job, stages: Optional[list[Any]] = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "id": str(job.id),
         "project_id": str(job.project_id),
         "owner_id": str(job.owner_id),
         "snapshot_id": str(job.snapshot_id) if job.snapshot_id else None,
         "status": job.status,
+        "celery_task_id": job.celery_task_id,
+        "cancel_requested": bool(job.cancel_requested),
+        "recovery_count": int(job.recovery_count or 0),
+        "error_message": job.error_message,
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
         "created_at": job.created_at.isoformat() if job.created_at else None,
     }
+    if stages is not None:
+        payload["stages"] = [_serialize_stage(s) for s in stages]
+    return payload
 
 
 # ── Allowlisted Repositories ──────────────────────────────────────────────────
@@ -268,13 +317,31 @@ def create_generation_job(
     current_user: UserPublic = Depends(require_operator),
     db: Session = Depends(get_db_session),
 ):
+    cfg = _req_settings(request)
     project = authorize_project(db, project_id=project_id, actor=current_user, request=request)
-    job = JobRepository.create(
+    allowlist = get_repository_allowlist(cfg.repo_allowlist_path)
+    repo_cfg = validate_repository_identity(project.repository.slug, allowlist=allowlist)
+
+    config_snapshot = {
+        **(req.config_snapshot or {}),
+        "repository_slug": repo_cfg.slug,
+        "language": repo_cfg.language,
+        "test_framework": repo_cfg.test_framework,
+        "target_task_count": project.target_task_count,
+    }
+    stage_names = ordered_stage_ids()
+    stage_retries = {sid: STAGE_BY_ID[sid].max_retries for sid in stage_names}
+
+    job, outbox = JobRepository.create_with_outbox(
         db,
         project_id=project.id,
         owner_id=project.owner_id,
         snapshot_id=req.snapshot_id,
-        config_snapshot_json=req.config_snapshot,
+        config_snapshot_json=config_snapshot,
+        stage_names=stage_names,
+        stage_max_retries=stage_retries,
+        task_name="worker.run_generation_job",
+        queue_name=cfg.celery_default_queue,
     )
     AuditService.record(
         db,
@@ -284,9 +351,42 @@ def create_generation_job(
         resource_id=job.id,
         outcome="success",
         request=request,
-        details={"project_id": str(project.id)},
+        details={"project_id": str(project.id), "stage_count": len(stage_names)},
     )
-    return _serialize_job(job)
+    db.commit()
+
+    try:
+        publish_outbox_entry(db, outbox.id, settings=cfg)
+        db.commit()
+    except OutboxDispatchError as exc:
+        JobRepository.transition_status(
+            db,
+            job.id,
+            "failed",
+            error_message=f"INFRASTRUCTURE_ERROR: {exc}",
+        )
+        AuditService.record(
+            db,
+            actor_user_id=current_user.id,
+            action="job.dispatch_failed",
+            resource_type="generation_job",
+            resource_id=job.id,
+            outcome="failure",
+            request=request,
+            details={"classification": "INFRASTRUCTURE_ERROR", "reason": str(exc)},
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "detail": "Generation job dispatch failed: Redis broker unavailable",
+                "classification": "INFRASTRUCTURE_ERROR",
+                "job_id": str(job.id),
+            },
+        ) from exc
+
+    stages = JobRepository.list_stages(db, job.id)
+    return _serialize_job(job, stages=stages)
 
 
 @forge_router.get("/jobs/{job_id}")
@@ -297,7 +397,177 @@ def get_generation_job(
     db: Session = Depends(get_db_session),
 ):
     job = authorize_job(db, job_id=job_id, actor=current_user, request=request)
-    return _serialize_job(job)
+    stages = JobRepository.list_stages(db, job.id)
+    return _serialize_job(job, stages=stages)
+
+
+@forge_router.get("/jobs/{job_id}/stages")
+def list_job_stages(
+    job_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    job = authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    stages = JobRepository.list_stages(db, job.id)
+    return {"job_id": str(job.id), "stages": [_serialize_stage(s) for s in stages]}
+
+
+@forge_router.get("/jobs/{job_id}/stages/{stage_name}")
+def get_job_stage(
+    job_id: str,
+    stage_name: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    job = authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    stage = JobRepository.get_stage(db, job.id, stage_name)
+    if not stage:
+        raise HTTPException(status_code=404, detail="Stage not found")
+    return _serialize_stage(stage)
+
+
+@forge_router.post("/jobs/{job_id}/cancel")
+def cancel_generation_job(
+    job_id: str,
+    request: Request,
+    req: Optional[JobCancelRequest] = None,
+    current_user: UserPublic = Depends(require_operator),
+    db: Session = Depends(get_db_session),
+):
+    cfg = _req_settings(request)
+    job = authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    if job.status in ("completed", "failed", "cancelled"):
+        return {
+            "job_id": str(job.id),
+            "status": job.status,
+            "cancel_requested": bool(job.cancel_requested),
+        }
+    reason = (req.reason if req else None) or "User requested job cancellation"
+    updated = JobRepository.request_cancel(db, job.id, reason=reason)
+    redis_signalled = signal_redis_cancellation(job.id, reason=reason, settings=cfg)
+    JobLogRepository.append(
+        db,
+        job_id=job.id,
+        level="WARNING",
+        source="api",
+        message="Cancellation requested by authorized operator.",
+        details_json={"redis_signalled": redis_signalled},
+    )
+    AuditService.record(
+        db,
+        actor_user_id=current_user.id,
+        action="job.cancelled",
+        resource_type="generation_job",
+        resource_id=job.id,
+        outcome="success",
+        request=request,
+        details={"redis_signalled": redis_signalled},
+    )
+    return {
+        "job_id": str(updated.id),
+        "status": updated.status,
+        "cancel_requested": bool(updated.cancel_requested),
+        "redis_signalled": redis_signalled,
+    }
+
+
+@forge_router.post("/jobs/{job_id}/stages/{stage_name}/retry")
+def retry_failed_stage(
+    job_id: str,
+    stage_name: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_operator),
+    db: Session = Depends(get_db_session),
+):
+    cfg = _req_settings(request)
+    job = authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    stage = JobRepository.get_stage(db, job.id, stage_name)
+    if not stage:
+        raise HTTPException(status_code=404, detail="Stage not found")
+    if stage.status != "failed":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Stage '{stage_name}' is '{stage.status}'; only failed stages can be retried.",
+        )
+
+    stage.status = "pending"
+    stage.error_message = None
+    stage.failure_classification = None
+    stage.lease_expires_at = None
+    stage.max_retries = max(stage.max_retries, stage.attempt_count + 1)
+
+    if job.status in ("failed", "interrupted"):
+        JobRepository.transition_status(db, job.id, "queued")
+
+    outbox = OutboxRepository.enqueue_message(
+        db,
+        job_id=job.id,
+        task_name="worker.run_generation_job",
+        queue_name=cfg.celery_default_queue,
+        idempotency_key=f"job:{job.id}:retry:{stage_name}:{stage.attempt_count}",
+        payload_json={"job_id": str(job.id), "project_id": str(job.project_id)},
+    )
+    AuditService.record(
+        db,
+        actor_user_id=current_user.id,
+        action="job.stage_retried",
+        resource_type="generation_job",
+        resource_id=job.id,
+        outcome="success",
+        request=request,
+        details={"stage_name": stage_name},
+    )
+    db.commit()
+
+    try:
+        publish_outbox_entry(db, outbox.id, settings=cfg)
+        db.commit()
+    except OutboxDispatchError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Retry persisted but Redis broker unavailable",
+        ) from exc
+
+    return {"job_id": str(job.id), "stage_name": stage_name, "status": "queued"}
+
+
+@forge_router.get("/jobs/{job_id}/logs")
+def get_job_logs(
+    job_id: str,
+    request: Request,
+    since_id: int = 0,
+    limit: int = 200,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    job = authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    safe_limit = max(1, min(limit, 500))
+    rows = JobLogRepository.list_for_job(db, job.id, since_id=since_id, limit=safe_limit)
+    return {
+        "job_id": str(job.id),
+        "logs": [
+            {
+                "id": row.id,
+                "stage_name": row.stage_name,
+                "level": row.level,
+                "source": row.source,
+                "message": row.message,
+                "details": row.details_json,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ],
+    }
+
+
+@forge_router.get("/workers/health")
+def worker_health(
+    request: Request,
+    _current_user: UserPublic = Depends(require_active_user),
+):
+    return get_worker_health(_req_settings(request))
 
 
 @forge_router.get("/jobs/{job_id}/tasks/{task_id}")

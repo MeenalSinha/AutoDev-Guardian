@@ -99,6 +99,7 @@ class PathManager:
         workspace_root: Path,
         artifact_storage_root: Path,
         temp_root: Path,
+        repo_storage_root: Optional[Path] = None,
     ) -> None:
         self.data_root = self._canonical_root(data_root, "data_root")
         self.workspace_root = self._canonical_root(workspace_root, "workspace_root")
@@ -106,6 +107,10 @@ class PathManager:
             artifact_storage_root, "artifact_storage_root"
         )
         self.temp_root = self._canonical_root(temp_root, "temp_root")
+        self.repo_storage_root = self._canonical_root(
+            repo_storage_root or (self.data_root / "repos"),
+            "repo_storage_root",
+        )
 
     @classmethod
     def from_settings(cls, settings: Optional[Settings] = None) -> "PathManager":
@@ -118,6 +123,7 @@ class PathManager:
             workspace_root=cfg.workspace_root,
             artifact_storage_root=cfg.artifact_storage_root,
             temp_root=cfg.temp_root,
+            repo_storage_root=cfg.repo_storage_root,
         )
 
     @staticmethod
@@ -134,6 +140,7 @@ class PathManager:
             self.workspace_root,
             self.artifact_storage_root,
             self.temp_root,
+            self.repo_storage_root,
         ):
             root.mkdir(parents=True, exist_ok=True)
 

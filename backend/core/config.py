@@ -470,6 +470,14 @@ class Settings(BaseSettings):
             "diff",
             "apply",
             "show",
+            "remote",
+            "fsck",
+            "tag",
+            "ls-files",
+            "submodule",
+            "archive",
+            "log",
+            "bundle",
         ],
         validation_alias=AliasChoices(
             "RTF_ALLOWED_GIT_OPERATIONS", "ALLOWED_GIT_OPERATIONS"
@@ -518,6 +526,295 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("RTF_GITLAB_PROJECT_ID", "GITLAB_PROJECT_ID"),
     )
 
+    # ── Redis, Celery & Durable Orchestration (Phase 4) ───────────────────────
+    redis_url: Optional[SecretStr] = Field(
+        default=None,
+        validation_alias=AliasChoices("RTF_REDIS_URL", "REDIS_URL"),
+    )
+    celery_broker_url: Optional[SecretStr] = Field(
+        default=None,
+        validation_alias=AliasChoices("RTF_CELERY_BROKER_URL", "CELERY_BROKER_URL"),
+    )
+    celery_result_backend: Optional[SecretStr] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "RTF_CELERY_RESULT_BACKEND", "CELERY_RESULT_BACKEND"
+        ),
+    )
+    celery_default_queue: str = Field(
+        default="repotask.jobs",
+        validation_alias=AliasChoices(
+            "RTF_CELERY_DEFAULT_QUEUE", "CELERY_DEFAULT_QUEUE"
+        ),
+        min_length=1,
+        max_length=64,
+    )
+    celery_stage_queue: str = Field(
+        default="repotask.stages",
+        validation_alias=AliasChoices("RTF_CELERY_STAGE_QUEUE", "CELERY_STAGE_QUEUE"),
+        min_length=1,
+        max_length=64,
+    )
+    celery_worker_concurrency: int = Field(
+        default=2,
+        validation_alias=AliasChoices(
+            "RTF_CELERY_WORKER_CONCURRENCY", "CELERY_WORKER_CONCURRENCY"
+        ),
+        ge=1,
+        le=64,
+    )
+    celery_worker_prefetch_multiplier: int = Field(
+        default=1,
+        validation_alias=AliasChoices(
+            "RTF_CELERY_PREFETCH_MULTIPLIER", "CELERY_PREFETCH_MULTIPLIER"
+        ),
+        ge=1,
+        le=16,
+    )
+    celery_task_soft_time_limit_sec: int = Field(
+        default=1800,
+        validation_alias=AliasChoices(
+            "RTF_CELERY_TASK_SOFT_TIME_LIMIT_SEC", "CELERY_TASK_SOFT_TIME_LIMIT_SEC"
+        ),
+        ge=30,
+        le=86400,
+    )
+    celery_task_time_limit_sec: int = Field(
+        default=2100,
+        validation_alias=AliasChoices(
+            "RTF_CELERY_TASK_TIME_LIMIT_SEC", "CELERY_TASK_TIME_LIMIT_SEC"
+        ),
+        ge=60,
+        le=86400,
+    )
+    celery_visibility_timeout_sec: int = Field(
+        default=3600,
+        validation_alias=AliasChoices(
+            "RTF_CELERY_VISIBILITY_TIMEOUT_SEC", "CELERY_VISIBILITY_TIMEOUT_SEC"
+        ),
+        ge=60,
+        le=86400,
+    )
+    redis_socket_timeout_sec: float = Field(
+        default=5.0,
+        validation_alias=AliasChoices(
+            "RTF_REDIS_SOCKET_TIMEOUT_SEC", "REDIS_SOCKET_TIMEOUT_SEC"
+        ),
+        ge=0.5,
+        le=60.0,
+    )
+    redis_connect_timeout_sec: float = Field(
+        default=5.0,
+        validation_alias=AliasChoices(
+            "RTF_REDIS_CONNECT_TIMEOUT_SEC", "REDIS_CONNECT_TIMEOUT_SEC"
+        ),
+        ge=0.5,
+        le=60.0,
+    )
+    redis_cancel_key_prefix: str = Field(
+        default="rtf:cancel:job:",
+        validation_alias=AliasChoices(
+            "RTF_REDIS_CANCEL_KEY_PREFIX", "REDIS_CANCEL_KEY_PREFIX"
+        ),
+        min_length=1,
+        max_length=64,
+    )
+    redis_cancel_ttl_sec: int = Field(
+        default=86400,
+        validation_alias=AliasChoices(
+            "RTF_REDIS_CANCEL_TTL_SEC", "REDIS_CANCEL_TTL_SEC"
+        ),
+        ge=60,
+        le=604800,
+    )
+    job_lease_duration_sec: int = Field(
+        default=300,
+        validation_alias=AliasChoices(
+            "RTF_JOB_LEASE_DURATION_SEC", "JOB_LEASE_DURATION_SEC"
+        ),
+        ge=10,
+        le=7200,
+    )
+    stage_default_timeout_sec: int = Field(
+        default=600,
+        validation_alias=AliasChoices(
+            "RTF_STAGE_DEFAULT_TIMEOUT_SEC", "STAGE_DEFAULT_TIMEOUT_SEC"
+        ),
+        ge=10,
+        le=7200,
+    )
+    stage_max_retries: int = Field(
+        default=2,
+        validation_alias=AliasChoices("RTF_STAGE_MAX_RETRIES", "STAGE_MAX_RETRIES"),
+        ge=0,
+        le=10,
+    )
+    stage_retry_backoff_sec: float = Field(
+        default=2.0,
+        validation_alias=AliasChoices(
+            "RTF_STAGE_RETRY_BACKOFF_SEC", "STAGE_RETRY_BACKOFF_SEC"
+        ),
+        ge=0.1,
+        le=120.0,
+    )
+    outbox_max_publish_attempts: int = Field(
+        default=5,
+        validation_alias=AliasChoices(
+            "RTF_OUTBOX_MAX_PUBLISH_ATTEMPTS", "OUTBOX_MAX_PUBLISH_ATTEMPTS"
+        ),
+        ge=1,
+        le=50,
+    )
+    recovery_reconcile_interval_sec: int = Field(
+        default=60,
+        validation_alias=AliasChoices(
+            "RTF_RECOVERY_RECONCILE_INTERVAL_SEC", "RECOVERY_RECONCILE_INTERVAL_SEC"
+        ),
+        ge=5,
+        le=3600,
+    )
+    legacy_orchestrator_use_celery: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "RTF_LEGACY_USE_CELERY", "LEGACY_ORCHESTRATOR_USE_CELERY"
+        ),
+    )
+
+    # ── Git Acquisition & Baseline Runner (Phase 5) ───────────────────────────
+    repo_storage_root: Optional[Path] = Field(
+        default=None,
+        validation_alias=AliasChoices("RTF_REPO_STORAGE_ROOT", "REPO_STORAGE_ROOT"),
+    )
+    git_executable: str = Field(
+        default="git",
+        validation_alias=AliasChoices("RTF_GIT_EXECUTABLE", "GIT_EXECUTABLE"),
+        min_length=1,
+    )
+    git_command_timeout_sec: int = Field(
+        default=120,
+        validation_alias=AliasChoices(
+            "RTF_GIT_COMMAND_TIMEOUT_SEC", "GIT_COMMAND_TIMEOUT_SEC"
+        ),
+        ge=5,
+        le=1800,
+    )
+    git_max_retries: int = Field(
+        default=2,
+        validation_alias=AliasChoices("RTF_GIT_MAX_RETRIES", "GIT_MAX_RETRIES"),
+        ge=0,
+        le=5,
+    )
+    baseline_timeout_sec: int = Field(
+        default=600,
+        validation_alias=AliasChoices("RTF_BASELINE_TIMEOUT_SEC", "BASELINE_TIMEOUT_SEC"),
+        ge=30,
+        le=3600,
+    )
+    allow_prerelease_baseline: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "RTF_ALLOW_PRERELEASE_BASELINE", "ALLOW_PRERELEASE_BASELINE"
+        ),
+    )
+
+    # ── Isolated Docker Execution Runner (Phase 6) ────────────────────────────
+    docker_executable: str = Field(
+        default="docker",
+        validation_alias=AliasChoices("RTF_DOCKER_EXECUTABLE", "DOCKER_EXECUTABLE"),
+        min_length=1,
+    )
+    docker_endpoint: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("RTF_DOCKER_ENDPOINT", "DOCKER_HOST"),
+    )
+    runner_click_image: str = Field(
+        default="repotask-forge/python-click-runner:3.12",
+        validation_alias=AliasChoices("RTF_RUNNER_CLICK_IMAGE", "RUNNER_CLICK_IMAGE"),
+        min_length=3,
+    )
+    runner_default_python_image: str = Field(
+        default="python:3.12-slim",
+        validation_alias=AliasChoices(
+            "RTF_RUNNER_DEFAULT_PYTHON_IMAGE", "RUNNER_DEFAULT_PYTHON_IMAGE"
+        ),
+        min_length=3,
+    )
+    runner_uid: int = Field(
+        default=10001,
+        validation_alias=AliasChoices("RTF_RUNNER_UID", "RUNNER_UID"),
+        ge=1,
+        le=65534,
+    )
+    runner_gid: int = Field(
+        default=10001,
+        validation_alias=AliasChoices("RTF_RUNNER_GID", "RUNNER_GID"),
+        ge=1,
+        le=65534,
+    )
+    runner_cpu_limit: float = Field(
+        default=2.0,
+        validation_alias=AliasChoices("RTF_RUNNER_CPU_LIMIT", "RUNNER_CPU_LIMIT"),
+        ge=0.25,
+        le=16.0,
+    )
+    runner_memory_limit: str = Field(
+        default="1g",
+        validation_alias=AliasChoices("RTF_RUNNER_MEMORY_LIMIT", "RUNNER_MEMORY_LIMIT"),
+        min_length=2,
+        max_length=16,
+    )
+    runner_pids_limit: int = Field(
+        default=128,
+        validation_alias=AliasChoices("RTF_RUNNER_PIDS_LIMIT", "RUNNER_PIDS_LIMIT"),
+        ge=16,
+        le=4096,
+    )
+    runner_timeout_sec: int = Field(
+        default=300,
+        validation_alias=AliasChoices("RTF_RUNNER_TIMEOUT_SEC", "RUNNER_TIMEOUT_SEC"),
+        ge=5,
+        le=3600,
+    )
+    runner_network_mode: Literal["none"] = Field(
+        default="none",
+        validation_alias=AliasChoices("RTF_RUNNER_NETWORK_MODE", "RUNNER_NETWORK_MODE"),
+    )
+    runner_readonly_rootfs: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "RTF_RUNNER_READONLY_ROOTFS", "RUNNER_READONLY_ROOTFS"
+        ),
+    )
+    runner_tmpfs_size: str = Field(
+        default="128m",
+        validation_alias=AliasChoices("RTF_RUNNER_TMPFS_SIZE", "RUNNER_TMPFS_SIZE"),
+        min_length=2,
+        max_length=16,
+    )
+    runner_max_output_bytes: int = Field(
+        default=2 * 1024 * 1024,
+        validation_alias=AliasChoices(
+            "RTF_RUNNER_MAX_OUTPUT_BYTES", "RUNNER_MAX_OUTPUT_BYTES"
+        ),
+        ge=1024,
+        le=50 * 1024 * 1024,
+    )
+    runner_container_workdir: str = Field(
+        default="/workspace",
+        validation_alias=AliasChoices(
+            "RTF_RUNNER_CONTAINER_WORKDIR", "RUNNER_CONTAINER_WORKDIR"
+        ),
+        min_length=2,
+    )
+    runner_cleanup_interval_sec: int = Field(
+        default=300,
+        validation_alias=AliasChoices(
+            "RTF_RUNNER_CLEANUP_INTERVAL_SEC", "RUNNER_CLEANUP_INTERVAL_SEC"
+        ),
+        ge=10,
+        le=86400,
+    )
+
     # ── Runtime Metadata (non-secret) ─────────────────────────────────────────
     loaded_env_file: Optional[Path] = None
 
@@ -536,7 +833,17 @@ class Settings(BaseSettings):
             )
         return upper
 
-    @field_validator("jwt_secret_key", "bootstrap_admin_password", "database_url", "ai_api_key", "gitlab_token", mode="before")
+    @field_validator(
+        "jwt_secret_key",
+        "bootstrap_admin_password",
+        "database_url",
+        "ai_api_key",
+        "gitlab_token",
+        "redis_url",
+        "celery_broker_url",
+        "celery_result_backend",
+        mode="before",
+    )
     @classmethod
     def _empty_string_to_none(cls, v: Any) -> Any:
         if isinstance(v, str) and not v.strip():
@@ -563,15 +870,26 @@ class Settings(BaseSettings):
         else:
             self.temp_root = self.temp_root.expanduser().resolve(strict=False)
 
-        # Reject root filesystem paths like "/" or "C:\"
+        if self.repo_storage_root is None:
+            self.repo_storage_root = (resolved_data / "repos").resolve(strict=False)
+        else:
+            self.repo_storage_root = self.repo_storage_root.expanduser().resolve(strict=False)
+
+        # Reject root filesystem paths like "/" or "C:\\"
         for label, path in (
             ("data_root", self.data_root),
             ("workspace_root", self.workspace_root),
             ("artifact_storage_root", self.artifact_storage_root),
             ("temp_root", self.temp_root),
+            ("repo_storage_root", self.repo_storage_root),
         ):
             if path == Path(path.anchor):
                 raise ValueError(f"{label} cannot point to filesystem root '{path}'.")
+
+        if self.celery_task_time_limit_sec < self.celery_task_soft_time_limit_sec:
+            raise ValueError(
+                "celery_task_time_limit_sec must be >= celery_task_soft_time_limit_sec."
+            )
 
         self.repo_allowlist_path = self.repo_allowlist_path.expanduser().resolve(strict=False)
 
@@ -618,6 +936,8 @@ class Settings(BaseSettings):
                     else "sqlite:///./autodev_guardian.db"
                 )
                 self.database_url = SecretStr(default_db)
+            if self.redis_url is None:
+                self.redis_url = SecretStr("redis://localhost:6379/0")
 
         return self
 
@@ -628,6 +948,27 @@ class Settings(BaseSettings):
     def get_database_url(self) -> str:
         assert self.database_url is not None
         return self.database_url.get_secret_value()
+
+    def get_redis_url(self) -> Optional[str]:
+        return self.redis_url.get_secret_value() if self.redis_url else None
+
+    def require_redis_url(self) -> str:
+        url = self.get_redis_url()
+        if not url:
+            raise ConfigurationError(
+                "REDIS_URL must be configured for durable queue / cancellation operations."
+            )
+        return url
+
+    def get_celery_broker_url(self) -> str:
+        if self.celery_broker_url:
+            return self.celery_broker_url.get_secret_value()
+        return self.require_redis_url()
+
+    def get_celery_result_backend(self) -> str:
+        if self.celery_result_backend:
+            return self.celery_result_backend.get_secret_value()
+        return self.get_celery_broker_url()
 
     def get_ai_api_key(self) -> Optional[str]:
         return self.ai_api_key.get_secret_value() if self.ai_api_key else None
@@ -644,6 +985,12 @@ class Settings(BaseSettings):
 
     def safe_summary(self) -> dict[str, Any]:
         """Return a redacted, log-safe configuration summary."""
+        redis_val = self.get_redis_url()
+        broker_val = (
+            self.celery_broker_url.get_secret_value()
+            if self.celery_broker_url
+            else redis_val
+        )
         return {
             "app_env": self.app_env,
             "app_name": self.app_name,
@@ -657,10 +1004,17 @@ class Settings(BaseSettings):
             "jwt_expire_minutes": self.jwt_expire_minutes,
             "registration_policy": self.registration_policy,
             "database_url": redact_url_credentials(self.get_database_url()),
+            "redis_url": redact_url_credentials(redis_val) if redis_val else None,
+            "celery_broker_url": (
+                redact_url_credentials(broker_val) if broker_val else None
+            ),
+            "celery_default_queue": self.celery_default_queue,
+            "celery_stage_queue": self.celery_stage_queue,
             "data_root": str(self.data_root),
             "workspace_root": str(self.workspace_root),
             "artifact_storage_root": str(self.artifact_storage_root),
             "temp_root": str(self.temp_root),
+            "repo_storage_root": str(self.repo_storage_root),
             "ai_provider": self.ai_provider,
             "ai_model": self.ai_model,
             "ai_endpoint": self.ai_endpoint,
@@ -668,6 +1022,11 @@ class Settings(BaseSettings):
             "demo_mode": self.demo_mode,
             "default_repo_slug": self.default_repo_slug,
             "repo_allowlist_path": str(self.repo_allowlist_path),
+            "runner_click_image": self.runner_click_image,
+            "runner_network_mode": self.runner_network_mode,
+            "runner_cpu_limit": self.runner_cpu_limit,
+            "runner_memory_limit": self.runner_memory_limit,
+            "runner_pids_limit": self.runner_pids_limit,
             "log_level": self.log_level,
             "log_format": self.log_format,
             "loaded_env_file": str(self.loaded_env_file) if self.loaded_env_file else None,
