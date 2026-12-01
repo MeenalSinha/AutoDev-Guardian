@@ -413,8 +413,7 @@ def test_e2e_coordinator_stages_5_to_8_real_click_851_and_stage9_blocked(tmp_pat
     if not click_zip.exists():
         pytest.skip("click-main.zip not present in repository root")
 
-    checkout_dir, _bare, _git_sha = _seed_click_git_checkout(click_zip, tmp_path / "repo")
-    recorded_sha = "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1"
+    checkout_dir, _bare, recorded_sha = _seed_click_git_checkout(click_zip, tmp_path / "repo")
 
     db_path = tmp_path / "p7_10_e2e.db"
     cfg = load_settings(

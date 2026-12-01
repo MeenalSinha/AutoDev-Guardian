@@ -1005,6 +1005,12 @@ class Settings(BaseSettings):
         default="https://generativelanguage.googleapis.com/v1beta",
         validation_alias=AliasChoices("RTF_LLM_GEMINI_BASE_URL", "LLM_GEMINI_BASE_URL"),
     )
+    llm_max_response_bytes: int = Field(
+        default=2_097_152,
+        validation_alias=AliasChoices("RTF_LLM_MAX_RESPONSE_BYTES", "LLM_MAX_RESPONSE_BYTES"),
+        ge=1024,
+        le=52_428_800,
+    )
 
     # ── Phase 9: Feature Discovery & Novelty Verification ─────────────────────
     discovery_target_task_count: int = Field(
@@ -1123,6 +1129,8 @@ class Settings(BaseSettings):
             "pass_to_pass.json",
             "solution.patch",
             "reference.patch",
+            "solution/solve.sh",
+            "tests/test.sh",
         ],
         validation_alias=AliasChoices(
             "RTF_SPEC_FORBIDDEN_PATH_MARKERS", "SPEC_FORBIDDEN_PATH_MARKERS"

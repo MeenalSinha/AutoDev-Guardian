@@ -6,6 +6,7 @@ import json
 from typing import Any, Optional
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.artifacts import ArtifactStore
@@ -163,7 +164,10 @@ class SpecGenerator:
         assert spec_payload is not None and lint_res is not None
         store = ArtifactStore.from_settings(self.settings)
 
-        # Next immutable version number for candidate
+        # Lock candidate row & allocate next immutable version number safely
+        db.scalar(
+            select(FeatureCandidate).where(FeatureCandidate.id == candidate.id).with_for_update()
+        )
         max_ver = db.scalar(
             select(func.max(FeatureSpecification.version)).where(
                 FeatureSpecification.candidate_id == candidate.id
@@ -207,19 +211,32 @@ class SpecGenerator:
             job_id=job_id,
         )
 
-        row = TaskRepository.create_specification(
-            db,
-            candidate_id=str(candidate.id),
-            version=next_ver,
-            instruction_md_artifact_id=str(md_art.id),
-            spec_json_artifact_id=str(json_art.id),
-            leakage_check_passed=lint_res.leakage_check_passed,
-            lint_status="passed" if lint_res.passed else "failed",
-            lint_findings_json=[f.model_dump() for f in lint_res.findings],
-            clarity_score=lint_res.clarity_score,
-            clarity_breakdown_json=lint_res.clarity_breakdown,
-            repair_attempts=repairs_used,
-            immutable_locked=bool(lint_res.passed),
-            content_sha256=content_sha,
+        for _ver_attempt in range(3):
+            try:
+                with db.begin_nested():
+                    row = TaskRepository.create_specification(
+                        db,
+                        candidate_id=str(candidate.id),
+                        version=next_ver,
+                        instruction_md_artifact_id=str(md_art.id),
+                        spec_json_artifact_id=str(json_art.id),
+                        leakage_check_passed=lint_res.leakage_check_passed,
+                        lint_status="passed" if lint_res.passed else "failed",
+                        lint_findings_json=[f.model_dump() for f in lint_res.findings],
+                        clarity_score=lint_res.clarity_score,
+                        clarity_breakdown_json=lint_res.clarity_breakdown,
+                        repair_attempts=repairs_used,
+                        immutable_locked=bool(lint_res.passed),
+                        content_sha256=content_sha,
+                    )
+                    return row
+            except IntegrityError:
+                max_ver = db.scalar(
+                    select(func.max(FeatureSpecification.version)).where(
+                        FeatureSpecification.candidate_id == candidate.id
+                    )
+                )
+                next_ver = int(max_ver or 0) + 1
+        raise SpecGenerationError(
+            f"Concurrent specification version allocation conflict for candidate '{candidate.id}'."
         )
-        return row

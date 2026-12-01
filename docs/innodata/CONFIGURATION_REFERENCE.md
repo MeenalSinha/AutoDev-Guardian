@@ -147,6 +147,7 @@ This document describes all centralized configuration settings validated by `bac
 | `LLM_MAX_REPAIR_ATTEMPTS` (`RTF_LLM_MAX_REPAIR_ATTEMPTS`) | Structured schema repair cap | Optional | `int` | `2` | `0 <= val <= 5`; raises `LLMValidationError` thereafter. | No |
 | `LLM_RETRY_BASE_DELAY_SEC` / `LLM_RETRY_MAX_DELAY_SEC` | Exponential backoff bounds | Optional | `float` | `0.25` / `8.0` | Respects HTTP `Retry-After` up to cap. | No |
 | `LLM_OPENAI_BASE_URL` / `LLM_ANTHROPIC_BASE_URL` / `LLM_GEMINI_BASE_URL` | Provider base URL defaults | Optional | `str` | Official v1/v1beta URLs | Overridden globally by `AI_ENDPOINT` when set. | No |
+| `LLM_MAX_RESPONSE_BYTES` (`RTF_LLM_MAX_RESPONSE_BYTES`) | Max provider HTTP JSON body size | Optional | `int` | `2097152` (2 MiB) | `1024 <= val <= 52428800`; rejects oversized payloads before JSON parsing. | No |
 
 ### Feature Discovery & Novelty Verification (Phase 9)
 | Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
@@ -165,7 +166,7 @@ This document describes all centralized configuration settings validated by `bac
 | `SPEC_MAX_REPAIR_ATTEMPTS` | Spec linter repair loop limit | Optional | `int` | `2` | `0 <= val <= 5`. | No |
 | `SPEC_MIN_ACCEPTANCE_CRITERIA` / `SPEC_MIN_EDGE_CASES` | Minimum structural item counts | Optional | `int` | `3` / `2` | Prevents vague under-specified tasks. | No |
 | `SPEC_MAX_INSTRUCTION_CHARS` | Max rendered `instruction.md` size | Optional | `int` | `24000` | `1000 <= val <= 100000`. | No |
-| `SPEC_FORBIDDEN_PATH_MARKERS` | Blocked Harbor/verifier markers | Optional | `list[str]` (CSV/JSON) | `/logs/verifier,reward.txt,fail_to_pass.json,...` | Triggers `LEAK_VERIFIER_INTERNALS` finding. | No |
+| `SPEC_FORBIDDEN_PATH_MARKERS` | Blocked Harbor/verifier markers | Optional | `list[str]` (CSV/JSON) | `/logs/verifier,reward.txt,fail_to_pass.json,pass_to_pass.json,solution.patch,reference.patch,solution/solve.sh,tests/test.sh` | Triggers `LEAK_VERIFIER_INTERNALS` finding. | No |
 
 ### Observability
 | Variable | Description | Required | Type | Default | Validation / Behavior | Secret |

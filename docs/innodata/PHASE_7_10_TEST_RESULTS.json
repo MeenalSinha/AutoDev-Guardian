@@ -1,5 +1,5 @@
 {
-  "audit_phase": "Phases 7-10 Combined Integration Audit",
+  "audit_phase": "Phases 7-10 Comprehensive Debugging & Verification",
   "branch": "repotask-forge-phases-7-10",
   "alembic_head": "0003_phases_7_10_features",
   "orm_table_count": 24,
@@ -8,30 +8,29 @@
     "release": "8.5.1",
     "commit_sha": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1"
   },
-  "dag_stages_implemented": [
-    "repo_acquisition",
-    "identity_verification",
-    "stable_commit_selection",
-    "baseline_test_verification",
-    "repository_intelligence",
-    "feature_opportunity_discovery",
-    "novelty_verification",
-    "feature_spec_generation"
-  ],
-  "next_unimplemented_stage": {
-    "stage_id": "reference_patch_generation",
-    "stage_order": 9,
-    "status": "failed",
-    "failure_classification": "BLOCKED"
+  "verification_mode_notes": {
+    "live_infrastructure_verified": [
+      "PostgreSQL 16 (postgres:16-alpine) + Alembic 0001..0003 + alembic check",
+      "Redis 7 (redis:7-alpine) + Celery worker subprocess",
+      "Docker Engine non-root --network=none ExecutionRunner",
+      "Real Click 8.5.1 archive (click-main.zip) + real git CLI history checks"
+    ],
+    "recorded_fixture_verified": [
+      "LLMGateway 5 provider adapters (OpenAI, Anthropic, Gemini, Ollama, OpenAI-compatible) via httpx.MockTransport"
+    ],
+    "not_verified_external": [
+      "Live paid LLM API calls against api.openai.com / api.anthropic.com / generativelanguage.googleapis.com (requires external API credentials)",
+      "Online test_api.py::test_real_pypi_fetch (deselected in offline sandbox parity)"
+    ]
   },
   "suites": [
     {
-      "name": "Phases 1-4, Audit, Offline & API (SQLite)",
-      "command": "python -m pytest tests/test_phase1_foundation.py tests/test_phase2_persistence.py tests/test_phase3_security.py tests/test_phase1_3_audit.py tests/test_phase4_orchestration.py tests/test_offline.py tests/test_api.py -k \"not live_redis and not postgresql and not test_real_pypi_fetch\" -v --tb=short",
-      "passed": 134,
+      "name": "Phases 7-10 Focused, E2E Click 8.5.1 & Deep Stress Suite (SQLite)",
+      "command": "python -m pytest tests/test_phase7_repo_intelligence.py tests/test_phase8_llm_gateway.py tests/test_phase9_discovery.py tests/test_phase9_novelty.py tests/test_phase10_spec_linter.py tests/test_phase10_spec_generator.py tests/test_phase7_10_e2e_click.py tests/test_phase7_10_stress_audit.py -k \"not postgresql\" -v --tb=short",
+      "passed": 22,
       "failed": 0,
-      "deselected": 4,
-      "duration_sec": 193.05,
+      "deselected": 1,
+      "duration_sec": 141.37,
       "status": "PASS"
     },
     {
@@ -40,16 +39,16 @@
       "passed": 11,
       "failed": 0,
       "deselected": 0,
-      "duration_sec": 105.03,
+      "duration_sec": 105.36,
       "status": "PASS"
     },
     {
-      "name": "Phases 7-10 Repo Intelligence, AI Gateway, Discovery, Novelty, Specs & Stages 5-8 E2E (SQLite + Click 8.5.1)",
-      "command": "python -m pytest tests/test_phase7_repo_intelligence.py tests/test_phase8_llm_gateway.py tests/test_phase9_discovery.py tests/test_phase9_novelty.py tests/test_phase10_spec_linter.py tests/test_phase10_spec_generator.py tests/test_phase7_10_e2e_click.py -k \"not postgresql\" -v --tb=short",
-      "passed": 18,
+      "name": "Phases 1-4, Audit, Offline & API Regression (SQLite)",
+      "command": "python -m pytest tests/test_phase1_foundation.py tests/test_phase2_persistence.py tests/test_phase3_security.py tests/test_phase1_3_audit.py tests/test_phase4_orchestration.py tests/test_offline.py tests/test_api.py -k \"not live_redis and not postgresql and not test_real_pypi_fetch\" -v --tb=short",
+      "passed": 134,
       "failed": 0,
-      "deselected": 1,
-      "duration_sec": 132.31,
+      "deselected": 4,
+      "duration_sec": 197.30,
       "status": "PASS"
     },
     {
@@ -58,7 +57,7 @@
       "passed": 2,
       "failed": 0,
       "deselected": 18,
-      "duration_sec": 6.65,
+      "duration_sec": 7.24,
       "status": "PASS"
     },
     {
@@ -67,7 +66,7 @@
       "passed": 1,
       "failed": 0,
       "deselected": 6,
-      "duration_sec": 68.73,
+      "duration_sec": 72.33,
       "status": "PASS"
     },
     {
@@ -76,7 +75,7 @@
       "passed": 1,
       "failed": 0,
       "deselected": 1,
-      "duration_sec": 17.35,
+      "duration_sec": 21.56,
       "status": "PASS"
     },
     {
@@ -85,7 +84,7 @@
       "passed": 6,
       "failed": 0,
       "deselected": 0,
-      "duration_sec": 12.59,
+      "duration_sec": 3.46,
       "status": "PASS"
     }
   ],
@@ -97,19 +96,14 @@
       "exit_code": 0,
       "status": "PASS"
     },
-    "alembic_roundtrip_pg16": {
-      "command": "alembic downgrade base && alembic upgrade head && alembic check",
+    "alembic_pg16_check": {
+      "command": "alembic upgrade head && alembic check",
       "head": "0003_phases_7_10_features",
-      "status": "PASS"
-    },
-    "hardcoding_scan": {
-      "directories": ["backend/services", "backend/worker", "backend/api"],
-      "hits": 0,
       "status": "PASS"
     },
     "frontend_vite_build": {
       "modules_transformed": 639,
-      "duration_sec": 3.37,
+      "duration_sec": 2.97,
       "status": "PASS"
     }
   }

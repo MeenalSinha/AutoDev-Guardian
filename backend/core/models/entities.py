@@ -18,6 +18,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
+    inspect,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -382,6 +384,17 @@ class FeatureSpecification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     reference_patches: Mapped[list["ReferencePatch"]] = relationship(
         back_populates="specification", cascade="all, delete-orphan"
     )
+
+
+@event.listens_for(FeatureSpecification, "before_update")
+def _prevent_locked_spec_mutation(mapper, connection, target) -> None:  # type: ignore[no-untyped-def]
+    state = inspect(target)
+    hist = state.attrs.immutable_locked.history
+    was_locked = bool(hist.deleted[0]) if hist.deleted else bool(target.immutable_locked and not hist.added)
+    if was_locked:
+        raise ValueError(
+            f"FeatureSpecification '{target.id}' (v{target.version}) is immutable_locked and cannot be modified."
+        )
 
 
 class ReferencePatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
