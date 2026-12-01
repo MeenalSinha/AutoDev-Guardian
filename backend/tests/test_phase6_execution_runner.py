@@ -29,9 +29,11 @@ from core.models import ExecutionRun
 from core.repositories import UserRepository
 from services.execution_runner import (
     RTF_MANAGED_LABEL,
+    RTF_RUN_ID_LABEL,
     ContainerExecutionResult,
     ExecutionRunner,
     ExecutionSecurityError,
+    _copy_isolated_workspace,
     build_safe_container_env,
 )
 
@@ -68,13 +70,30 @@ def isolated_env(tmp_path: Path, monkeypatch):
     reset_settings_cache()
 
 
-def test_security_policies_reject_secrets_root_network_and_unknown_image(isolated_env):
+def test_security_policies_reject_secrets_root_network_and_unknown_image(isolated_env, tmp_path: Path):
     with pytest.raises(ExecutionSecurityError):
         build_safe_container_env({"JWT_SECRET_KEY": "oops"})
     with pytest.raises(ExecutionSecurityError):
         build_safe_container_env({"DATABASE_URL": "postgresql://..."})
     with pytest.raises(ExecutionSecurityError):
-        build_safe_container_env({"AI_API_KEY": "sk-secret"})
+        build_safe_container_env({"ARBITRARY_UNLISTED_VAR": "should-fail"})
+    with pytest.raises(ExecutionSecurityError):
+        build_safe_container_env({"HOME": "/evil"})
+    allowed_env = build_safe_container_env({"COLUMNS": "120"})
+    assert allowed_env["COLUMNS"] == "120"
+
+    # Symlink rejection during workspace copy
+    src_sym = tmp_path / "sym_src"
+    src_sym.mkdir()
+    secret_target = tmp_path / "host_secret.txt"
+    secret_target.write_text("TOP_SECRET", encoding="utf-8")
+    try:
+        (src_sym / "leak.txt").symlink_to(secret_target)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ExecutionSecurityError):
+            _copy_isolated_workspace(src_sym, tmp_path / "sym_dst")
 
     runner = ExecutionRunner(settings=isolated_env)
     with pytest.raises(ExecutionSecurityError):
@@ -245,16 +264,42 @@ def test_live_docker_timeout_cancellation_output_limit_and_orphan_cleanup(
     assert res_trunc.truncated is True
     assert "TRUNCATED" in res_trunc.stdout
 
-    # 4. Orphan reconciliation removes ONLY RepoTask Forge managed orphans
+    # 4. Orphan reconciliation removes exited/abandoned containers ONLY and preserves live active containers
+    from core.repositories import ExecutionRunRepository
+
     client = docker.from_env()
+    active_ctr = None
     try:
+        with get_db() as db:
+            active_run = ExecutionRunRepository.create(
+                db,
+                image_ref=isolated_env.runner_click_image,
+                profile_name="active_probe",
+                command_json=["python", "-c", "import time; time.sleep(20)"],
+            )
+            active_run_id = active_run.id
+
         orphan = client.containers.create(
             image=isolated_env.runner_click_image,
             command=["python", "-c", "print('orphan')"],
             labels={RTF_MANAGED_LABEL: "true", "repotask_forge.test_orphan": "1"},
         )
-        removed = runner.reconcile_orphan_containers()
+        active_ctr = client.containers.run(
+            image=isolated_env.runner_click_image,
+            command=["python", "-c", "import time; time.sleep(20)"],
+            labels={RTF_MANAGED_LABEL: "true", RTF_RUN_ID_LABEL: active_run_id},
+            detach=True,
+        )
+        with get_db() as db:
+            removed = runner.reconcile_orphan_containers(db=db)
         assert removed >= 1
         assert client.containers.list(all=True, filters={"id": orphan.id}) == []
+        # Active running container belonging to a live ExecutionRun MUST NOT be killed
+        assert len(client.containers.list(all=True, filters={"id": active_ctr.id})) == 1
     finally:
+        if active_ctr is not None:
+            try:
+                active_ctr.remove(force=True)
+            except DockerException:
+                pass
         client.close()

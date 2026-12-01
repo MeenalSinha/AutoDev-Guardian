@@ -515,6 +515,46 @@ class JobRepository:
         return job
 
     @staticmethod
+    def renew_stage_and_job_lease(
+        db: Session,
+        job_id: str,
+        stage_name: str,
+        *,
+        job_lease_token: str,
+        stage_lease_token: str,
+        lease_duration_sec: int,
+    ) -> tuple[GenerationJob, PipelineStage]:
+        """Atomically renew both parent job and running stage leases with fencing validation."""
+        job = db.scalar(
+            select(GenerationJob).where(GenerationJob.id == job_id).with_for_update()
+        )
+        if not job:
+            raise LookupError(f"GenerationJob '{job_id}' not found.")
+        if job.lease_token != job_lease_token:
+            raise StaleExecutionLeaseError(
+                f"Stale lease token on GenerationJob '{job_id}'."
+            )
+        stage = db.scalar(
+            select(PipelineStage)
+            .where(
+                PipelineStage.job_id == job_id,
+                PipelineStage.stage_name == stage_name,
+            )
+            .with_for_update()
+        )
+        if not stage:
+            raise LookupError(f"Stage '{stage_name}' not found for job '{job_id}'.")
+        if stage.lease_token != stage_lease_token:
+            raise StaleExecutionLeaseError(
+                f"Stale lease token on stage '{stage_name}' of job '{job_id}'."
+            )
+        expiry = utcnow() + timedelta(seconds=lease_duration_sec)
+        job.lease_expires_at = expiry
+        stage.lease_expires_at = expiry
+        db.flush()
+        return job, stage
+
+    @staticmethod
     def claim_stage_execution(
         db: Session,
         job_id: str,
@@ -1115,6 +1155,36 @@ class OutboxRepository:
                 .limit(limit)
             ).all()
         )
+
+    @staticmethod
+    def claim_due_pending(
+        db: Session,
+        *,
+        limit: int = 50,
+        claim_lease_sec: int = 60,
+    ) -> list[JobOutbox]:
+        """
+        Atomically claim due pending outbox entries using `FOR UPDATE SKIP LOCKED`
+        and extend `next_attempt_at` as a short claim lease so concurrent dispatchers
+        cannot select and double-publish the same rows simultaneously.
+        """
+        now = utcnow()
+        stmt = (
+            select(JobOutbox)
+            .where(
+                JobOutbox.status == "pending",
+                JobOutbox.next_attempt_at <= now,
+            )
+            .order_by(JobOutbox.created_at.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = list(db.scalars(stmt).all())
+        claim_until = now + timedelta(seconds=claim_lease_sec)
+        for row in rows:
+            row.next_attempt_at = claim_until
+        db.flush()
+        return rows
 
     @staticmethod
     def mark_published(

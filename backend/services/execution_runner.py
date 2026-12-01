@@ -18,11 +18,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import io
 import os
 from pathlib import Path
 import re
 import shlex
 import shutil
+import tarfile
 import time
 from typing import Any, Callable, Optional
 import uuid
@@ -48,21 +50,16 @@ RTF_JOB_ID_LABEL = "repotask_forge.job_id"
 RTF_RUN_ID_LABEL = "repotask_forge.execution_run_id"
 RTF_PROFILE_LABEL = "repotask_forge.profile"
 
-_FORBIDDEN_ENV_FRAGMENTS = (
-    "SECRET",
-    "PASSWORD",
-    "PASSWD",
-    "TOKEN",
-    "API_KEY",
-    "DATABASE_URL",
-    "REDIS_URL",
-    "CELERY_",
-    "JWT_",
-    "AWS_",
-    "GCP_",
-    "GITLAB_",
-    "AI_",
-    "OPENAI_",
+_ALLOWED_EXTRA_ENV_KEYS = frozenset(
+    {
+        "COLUMNS",
+        "LINES",
+        "TERM",
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "PYTEST_ADDOPTS",
+        "CI",
+    }
 )
 # Container-internal environment paths pointing strictly to the container's ephemeral tmpfs mount.
 _SAFE_BASE_ENV: dict[str, str] = {
@@ -99,27 +96,58 @@ class ContainerExecutionResult:
 
 
 def build_safe_container_env(extra_env: Optional[dict[str, str]] = None) -> dict[str, str]:
-    """Build strictly allowlisted non-secret environment variables for runner containers."""
+    """
+    Build container environment using a strict explicit allowlist.
+
+    Any variable not explicitly listed in `_ALLOWED_EXTRA_ENV_KEYS` (and any attempt
+    to override reserved base variables) raises `ExecutionSecurityError`.
+    """
     env = dict(_SAFE_BASE_ENV)
     if extra_env:
         for key, value in extra_env.items():
-            upper = key.upper()
-            if any(frag in upper for frag in _FORBIDDEN_ENV_FRAGMENTS):
+            if key not in _ALLOWED_EXTRA_ENV_KEYS or key in _SAFE_BASE_ENV:
                 raise ExecutionSecurityError(
-                    f"Refusing to pass potentially sensitive environment variable '{key}' into container."
+                    f"Environment variable '{key}' is not in the container environment allowlist."
                 )
             env[key] = str(value)
     return env
 
 
-def _truncate_utf8(raw: bytes, limit: int) -> tuple[str, bool]:
-    if len(raw) <= limit:
-        return raw.decode("utf-8", errors="replace"), False
-    return (
-        raw[:limit].decode("utf-8", errors="replace")
-        + f"\n...[TRUNCATED {len(raw) - limit} bytes]...",
-        True,
-    )
+def _stream_bounded_logs(
+    container: Any,
+    *,
+    max_bytes: int,
+    stdout: bool,
+    stderr: bool,
+) -> tuple[str, bool]:
+    """Stream container logs incrementally stopping at `max_bytes` to bound host memory."""
+    buf = bytearray()
+    truncated = False
+    stream = container.logs(stdout=stdout, stderr=stderr, stream=True)
+    try:
+        for chunk in stream:
+            if not chunk:
+                continue
+            remaining = max_bytes - len(buf)
+            if remaining <= 0:
+                truncated = True
+                break
+            if len(chunk) > remaining:
+                buf.extend(chunk[:remaining])
+                truncated = True
+                break
+            buf.extend(chunk)
+    finally:
+        close_fn = getattr(stream, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                pass
+    text = bytes(buf).decode("utf-8", errors="replace")
+    if truncated:
+        text += f"\n...[TRUNCATED at {max_bytes} bytes]..."
+    return text, truncated
 
 
 def _extract_effective_security_profile(container_attrs: dict[str, Any]) -> dict[str, Any]:
@@ -141,15 +169,39 @@ def _extract_effective_security_profile(container_attrs: dict[str, Any]) -> dict
 
 
 def _copy_isolated_workspace(src: Path, dst: Path) -> None:
-    """Copy verified workspace tree to ephemeral per-run directory cleanly."""
+    """
+    Copy verified workspace tree to ephemeral per-run directory without following
+    symlinks. Rejects any symlink or Windows junction found inside `src`.
+    """
+    src_root = Path(src).resolve(strict=True)
     if dst.exists():
         shutil.rmtree(dst, ignore_errors=True)
-    shutil.copytree(
-        src,
-        dst,
-        symlinks=False,
-        ignore=shutil.ignore_patterns(".git"),
-    )
+    dst.mkdir(parents=True, exist_ok=True)
+
+    for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+        dp = Path(dirpath)
+        rel_dir = dp.relative_to(src_root)
+        # Never copy .git metadata into untrusted execution workspace
+        if ".git" in dirnames:
+            dirnames.remove(".git")
+
+        for dname in dirnames:
+            cand_dir = dp / dname
+            is_junc = hasattr(cand_dir, "is_junction") and cand_dir.is_junction()
+            if cand_dir.is_symlink() or is_junc:
+                raise ExecutionSecurityError(
+                    f"Symlink/junction directory rejected in workspace copy: '{cand_dir.relative_to(src_root)}'."
+                )
+            (dst / rel_dir / dname).mkdir(parents=True, exist_ok=True)
+
+        for fname in filenames:
+            cand_file = dp / fname
+            is_junc = hasattr(cand_file, "is_junction") and cand_file.is_junction()
+            if cand_file.is_symlink() or is_junc:
+                raise ExecutionSecurityError(
+                    f"Symlink/junction file rejected in workspace copy: '{cand_file.relative_to(src_root)}'."
+                )
+            shutil.copy2(cand_file, dst / rel_dir / fname, follow_symlinks=False)
 
 
 class ExecutionRunner:
@@ -204,6 +256,7 @@ class ExecutionRunner:
         timeout_sec: Optional[int] = None,
         extra_env: Optional[dict[str, str]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
+        heartbeat_callback: Optional[Callable[[], None]] = None,
         copy_out_relpaths: Optional[list[str]] = None,
     ) -> tuple[ContainerExecutionResult, dict[str, bytes]]:
         """
@@ -270,12 +323,17 @@ class ExecutionRunner:
 
         self.path_manager.ensure_base_directories()
         temp_scope = f"exec_{uuid.uuid4().hex[:12]}"
-        ephemeral_work = self.path_manager.get_temp_dir(temp_scope, create=True)
-        if workspace_src is not None:
-            _copy_isolated_workspace(Path(workspace_src), ephemeral_work)
+        ephemeral_work: Optional[Path] = None
+        remote_volume = None
+        use_archive_transfer = bool(
+            self.settings.docker_endpoint
+            and self.settings.docker_endpoint.startswith(("tcp://", "http://", "https://", "ssh://"))
+        )
 
         container = None
         started = time.monotonic()
+        last_heartbeat = started
+        heartbeat_interval = max(5.0, float(self.settings.job_lease_duration_sec) / 4.0)
         classification = "FAILED"
         exit_code: Optional[int] = None
         error_message: Optional[str] = None
@@ -288,6 +346,9 @@ class ExecutionRunner:
         cleanup_status = "cleaned"
 
         try:
+            ephemeral_work = self.path_manager.get_temp_dir(temp_scope, create=True)
+            if workspace_src is not None:
+                _copy_isolated_workspace(Path(workspace_src), ephemeral_work)
             labels = {
                 RTF_MANAGED_LABEL: "true",
                 RTF_PROFILE_LABEL: profile_name,
@@ -296,6 +357,25 @@ class ExecutionRunner:
                 labels[RTF_JOB_ID_LABEL] = job_id
             if run_record:
                 labels[RTF_RUN_ID_LABEL] = run_record.id
+
+            if use_archive_transfer:
+                remote_volume = client.volumes.create(
+                    name=f"rtf_ws_{temp_scope}",
+                    labels={RTF_MANAGED_LABEL: "true"},
+                )
+                mount_spec = {
+                    remote_volume.name: {
+                        "bind": self.settings.runner_container_workdir,
+                        "mode": "rw",
+                    }
+                }
+            else:
+                mount_spec = {
+                    str(ephemeral_work.resolve()): {
+                        "bind": self.settings.runner_container_workdir,
+                        "mode": "rw",
+                    }
+                }
 
             container = client.containers.create(
                 image=chosen_image,
@@ -314,14 +394,25 @@ class ExecutionRunner:
                 memswap_limit=self.settings.runner_memory_limit,
                 pids_limit=self.settings.runner_pids_limit,
                 tmpfs={"/tmp": f"rw,nosuid,nodev,size={self.settings.runner_tmpfs_size}"},  # nosec B108 — isolated in-container tmpfs
-                volumes={
-                    str(ephemeral_work.resolve()): {
-                        "bind": self.settings.runner_container_workdir,
-                        "mode": "rw",
-                    }
-                },
+                volumes=mount_spec,
                 detach=True,
             )
+
+            if use_archive_transfer and workspace_src is not None:
+                tar_buf = io.BytesIO()
+                with tarfile.open(fileobj=tar_buf, mode="w") as tf:
+                    for item in ephemeral_work.rglob("*"):
+                        rel_item = item.relative_to(ephemeral_work)
+                        tinfo = tf.gettarinfo(str(item), arcname=str(rel_item).replace("\\", "/"))
+                        tinfo.uid = int(self.settings.runner_uid)
+                        tinfo.gid = int(self.settings.runner_gid)
+                        if item.is_file():
+                            with item.open("rb") as fh:
+                                tf.addfile(tinfo, fh)
+                        else:
+                            tf.addfile(tinfo)
+                tar_buf.seek(0)
+                container.put_archive(self.settings.runner_container_workdir, tar_buf.getvalue())
 
             if job_id:
                 register_active_container(job_id, container.id, settings=self.settings)
@@ -382,24 +473,67 @@ class ExecutionRunner:
                         pass
                     break
 
+                if heartbeat_callback is not None and (time.monotonic() - last_heartbeat) >= heartbeat_interval:
+                    heartbeat_callback()
+                    last_heartbeat = time.monotonic()
+
                 time.sleep(0.25)
 
             max_bytes = int(self.settings.runner_max_output_bytes)
-            raw_stdout = container.logs(stdout=True, stderr=False)
-            raw_stderr = container.logs(stdout=False, stderr=True)
-            stdout_text, trunc_out = _truncate_utf8(raw_stdout, max_bytes)
-            stderr_text, trunc_err = _truncate_utf8(raw_stderr, max_bytes)
+            stdout_text, trunc_out = _stream_bounded_logs(
+                container, max_bytes=max_bytes, stdout=True, stderr=False
+            )
+            stderr_text, trunc_err = _stream_bounded_logs(
+                container, max_bytes=max_bytes, stdout=False, stderr=True
+            )
             truncated = trunc_out or trunc_err
 
             if copy_out_relpaths:
+                if len(copy_out_relpaths) > 16:
+                    raise ExecutionSecurityError("Exceeded maximum copy_out_relpaths count (16).")
+                max_copy_bytes = min(int(self.artifact_store.max_artifact_size_bytes), 32 * 1024 * 1024)
                 for rel in copy_out_relpaths:
-                    safe_target = self.path_manager.resolve_within(ephemeral_work, rel)
-                    if safe_target.is_file():
-                        copied_files[rel] = safe_target.read_bytes()
+                    if len(Path(rel).parts) > 4:
+                        raise ExecutionSecurityError(f"Output path depth exceeded for '{rel}'.")
+                    if use_archive_transfer:
+                        remote_path = f"{self.settings.runner_container_workdir.rstrip('/')}/{rel.replace(chr(92), '/')}"
+                        try:
+                            bits, _stat = container.get_archive(remote_path)
+                            raw_tar = bytearray()
+                            for chunk in bits:
+                                raw_tar.extend(chunk)
+                                if len(raw_tar) > max_copy_bytes + 65536:
+                                    raise ExecutionSecurityError(
+                                        f"Container output archive '{rel}' exceeded limit {max_copy_bytes}."
+                                    )
+                            with tarfile.open(fileobj=io.BytesIO(bytes(raw_tar)), mode="r:*") as tf:
+                                members = [m for m in tf.getmembers() if m.isfile()]
+                                if members:
+                                    m0 = members[0]
+                                    if m0.size > max_copy_bytes:
+                                        raise ExecutionSecurityError(
+                                            f"Container output file '{rel}' size {m0.size} exceeds limit {max_copy_bytes}."
+                                        )
+                                    extracted = tf.extractfile(m0)
+                                    if extracted is not None:
+                                        copied_files[rel] = extracted.read()
+                        except NotFound:
+                            continue
+                    else:
+                        safe_target = self.path_manager.resolve_within(ephemeral_work, rel, allow_symlinks=False)
+                        if safe_target.is_file() and not safe_target.is_symlink():
+                            fsize = safe_target.lstat().st_size
+                            if fsize > max_copy_bytes:
+                                raise ExecutionSecurityError(
+                                    f"Container output file '{rel}' size {fsize} exceeds limit {max_copy_bytes}."
+                                )
+                            copied_files[rel] = safe_target.read_bytes()
 
         except ImageNotFound as exc:
             classification = "BLOCKED"
             error_message = f"Runner image '{chosen_image}' not built or unavailable: {redact_string(str(exc))}"
+        except ExecutionSecurityError:
+            raise
         except DockerException as exc:
             classification = "INFRASTRUCTURE_ERROR"
             error_message = f"Docker execution error: {redact_string(str(exc))}"
@@ -413,10 +547,18 @@ class ExecutionRunner:
                     pass
                 except DockerException:
                     cleanup_status = "cleanup_failed"
-            try:
-                self.path_manager.cleanup_temp_dir(ephemeral_work)
-            except Exception:
-                pass
+            if remote_volume is not None:
+                try:
+                    remote_volume.remove(force=True)
+                except Exception:
+                    if cleanup_status == "cleaned":
+                        cleanup_status = "cleanup_failed"
+            if ephemeral_work is not None:
+                try:
+                    self.path_manager.cleanup_temp_dir(ephemeral_work)
+                except Exception:
+                    if cleanup_status == "cleaned":
+                        cleanup_status = "cleanup_failed"
             try:
                 client.close()
             except Exception:
@@ -427,30 +569,36 @@ class ExecutionRunner:
         stdout_artifact_id: Optional[str] = None
         stderr_artifact_id: Optional[str] = None
         if db is not None and owner_id:
-            stdout_bytes = stdout_text.encode("utf-8", errors="replace")
-            if stdout_bytes and len(stdout_bytes) <= self.artifact_store.max_artifact_size_bytes:
-                art_out = self.artifact_store.store_bytes(
-                    db,
-                    data=stdout_bytes,
-                    logical_name=f"exec_{uuid.uuid4().hex[:10]}_stdout.log",
-                    artifact_type="validation_log",
-                    owner_id=owner_id,
-                    media_type="text/plain",
-                    job_id=job_id,
-                )
-                stdout_artifact_id = art_out.id
-            stderr_bytes = stderr_text.encode("utf-8", errors="replace")
-            if stderr_bytes and len(stderr_bytes) <= self.artifact_store.max_artifact_size_bytes:
-                art_err = self.artifact_store.store_bytes(
-                    db,
-                    data=stderr_bytes,
-                    logical_name=f"exec_{uuid.uuid4().hex[:10]}_stderr.log",
-                    artifact_type="validation_log",
-                    owner_id=owner_id,
-                    media_type="text/plain",
-                    job_id=job_id,
-                )
-                stderr_artifact_id = art_err.id
+            try:
+                stdout_bytes = stdout_text.encode("utf-8", errors="replace")
+                if stdout_bytes and len(stdout_bytes) <= self.artifact_store.max_artifact_size_bytes:
+                    art_out = self.artifact_store.store_bytes(
+                        db,
+                        data=stdout_bytes,
+                        logical_name=f"exec_{uuid.uuid4().hex[:10]}_stdout.log",
+                        artifact_type="validation_log",
+                        owner_id=owner_id,
+                        media_type="text/plain",
+                        job_id=job_id,
+                    )
+                    stdout_artifact_id = art_out.id
+                stderr_bytes = stderr_text.encode("utf-8", errors="replace")
+                if stderr_bytes and len(stderr_bytes) <= self.artifact_store.max_artifact_size_bytes:
+                    art_err = self.artifact_store.store_bytes(
+                        db,
+                        data=stderr_bytes,
+                        logical_name=f"exec_{uuid.uuid4().hex[:10]}_stderr.log",
+                        artifact_type="validation_log",
+                        owner_id=owner_id,
+                        media_type="text/plain",
+                        job_id=job_id,
+                    )
+                    stderr_artifact_id = art_err.id
+            except Exception as art_exc:
+                env_meta = {
+                    **env_meta,
+                    "artifact_persistence_error": redact_string(str(art_exc)),
+                }
 
         if error_message:
             env_meta = {**env_meta, "error_message": error_message}
@@ -512,11 +660,12 @@ class ExecutionRunner:
         job_id: Optional[str] = None,
         snapshot_id: Optional[str] = None,
         owner_id: Optional[str] = None,
+        heartbeat_callback: Optional[Callable[[], None]] = None,
     ) -> dict[str, Any]:
         """
         Execute baseline verification completely inside an isolated offline container:
         1) Install editable package into bounded `/tmp/pybase` (`--no-build-isolation --no-deps`).
-        2) Collect tests via `pytest --collect-only -q`.
+        2) Collect tests via `pytest --collect-only -q` (never swallows collection errors).
         3) Run full pytest suite writing JUnit XML to `.rtf_junit.xml`.
         """
         junit_rel = ".rtf_junit.xml"
@@ -528,7 +677,7 @@ class ExecutionRunner:
                 "mkdir -p /tmp/pybase .rtf_tmp; "
                 "python -m pip install --user --no-build-isolation --no-deps --no-index -e . >/tmp/install.log 2>&1 || "
                 "(cat /tmp/install.log >&2; exit 2); "
-                f"{test_cmd} --basetemp=.rtf_tmp --collect-only -q > {shlex.quote(collect_rel)} || true; "
+                f"{test_cmd} --basetemp=.rtf_tmp --collect-only -q > {shlex.quote(collect_rel)}; "
                 f"{test_cmd} --basetemp=.rtf_tmp -q --junitxml={shlex.quote(junit_rel)}"
             )
             cmd = ["/bin/sh", "-c", shell_script]
@@ -547,6 +696,7 @@ class ExecutionRunner:
             snapshot_id=snapshot_id,
             owner_id=owner_id,
             timeout_sec=self.settings.baseline_timeout_sec,
+            heartbeat_callback=heartbeat_callback,
             copy_out_relpaths=[junit_rel, collect_rel],
         )
 
@@ -570,13 +720,18 @@ class ExecutionRunner:
             },
         }
 
-    def reconcile_orphan_containers(self) -> int:
-        """Remove exited or orphaned containers tagged with RepoTask Forge managed labels."""
+    def reconcile_orphan_containers(self, *, db: Optional[Session] = None) -> int:
+        """
+        Safely remove ONLY exited or proven-orphaned RepoTask Forge containers.
+
+        Never terminates active running containers owned by live workers/jobs.
+        """
         try:
             client = self._client()
         except DockerException:
             return 0
         removed = 0
+        now_utc = datetime.now(timezone.utc)
         try:
             containers = client.containers.list(
                 all=True,
@@ -584,8 +739,67 @@ class ExecutionRunner:
             )
             for ctr in containers:
                 try:
+                    ctr.reload()
+                    attrs = ctr.attrs or {}
+                    state = attrs.get("State") or {}
+                    is_running = bool(state.get("Running", False))
+                    labels = (attrs.get("Config") or {}).get("Labels") or {}
+                    run_id = labels.get(RTF_RUN_ID_LABEL)
+                    job_id = labels.get(RTF_JOB_ID_LABEL)
+
+                    should_remove = not is_running
+                    if is_running:
+                        if db is not None and run_id:
+                            run_row = ExecutionRunRepository.get(db, run_id)
+                            if run_row is not None and run_row.status in (
+                                "cancelled",
+                                "timed_out",
+                                "failed",
+                                "succeeded",
+                                "blocked",
+                                "infrastructure_error",
+                            ):
+                                should_remove = True
+                            elif job_id:
+                                from core.repositories import JobRepository
+
+                                job_row = JobRepository.get(db, job_id)
+                                if job_row is not None and job_row.status in (
+                                    "cancelled",
+                                    "failed",
+                                    "completed",
+                                    "timed_out",
+                                ):
+                                    should_remove = True
+                                elif (
+                                    job_row is not None
+                                    and job_row.lease_expires_at is not None
+                                    and job_row.lease_expires_at < now_utc
+                                ):
+                                    should_remove = True
+                        elif db is None:
+                            created_raw = attrs.get("Created")
+                            if isinstance(created_raw, str):
+                                try:
+                                    # Docker ISO timestamp often has nanoseconds; truncate to seconds
+                                    ts = datetime.fromisoformat(created_raw[:19].replace("Z", "")).replace(
+                                        tzinfo=timezone.utc
+                                    )
+                                    if (now_utc - ts).total_seconds() > (self.settings.runner_timeout_sec * 2):
+                                        should_remove = True
+                                except ValueError:
+                                    pass
+
+                    if not should_remove:
+                        continue
+
                     ctr.remove(force=True)
                     removed += 1
+                    if db is not None and run_id:
+                        run_row = ExecutionRunRepository.get(db, run_id)
+                        if run_row is not None:
+                            run_row.cleanup_status = "orphan_cleaned"
+                            db.flush()
                 except DockerException:
                     continue
         finally:

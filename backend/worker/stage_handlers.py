@@ -253,6 +253,7 @@ def handle_baseline_test_verification(ctx: StageExecutionContext) -> StageExecut
             job_id=ctx.job_id,
             tag_object_sha=sel.get("tag_object_sha"),
             package_version=sel.get("package_version"),
+            heartbeat_callback=ctx.heartbeat,
         )
 
     metrics = {

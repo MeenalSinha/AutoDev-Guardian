@@ -1,0 +1,111 @@
+{
+  "audit_branch": "repotask-forge-phase-4-6-audit",
+  "base_commit": "d86f77d",
+  "generated_at": "2026-12-01T13:55:00+00:00",
+  "runs": [
+    {
+      "suite": "phase1_3_offline_revalidation",
+      "command": "python -m pytest tests/test_phase1_foundation.py tests/test_phase2_persistence.py tests/test_phase3_security.py tests/test_phase1_3_audit.py tests/test_offline.py -q --tb=short",
+      "environment": "sandbox_sqlite_windows_py314",
+      "collected": 70,
+      "passed": 68,
+      "failed": 0,
+      "skipped": 2,
+      "deselected": 0,
+      "duration_sec": 22.75,
+      "result": "PASSED",
+      "evidence_location": "docs/innodata/PHASE_1_3_REVALIDATION_FOR_PHASE_4_6_AUDIT.md"
+    },
+    {
+      "suite": "authenticated_api_offline_filter",
+      "command": "python -m pytest tests/test_api.py -k \"not test_real_pypi_fetch\" -q --tb=short",
+      "environment": "sandbox_sqlite_windows_py314",
+      "collected": 61,
+      "passed": 60,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 1,
+      "duration_sec": 27.70,
+      "result": "PASSED",
+      "evidence_location": "docs/innodata/PHASE_1_3_REVALIDATION_FOR_PHASE_4_6_AUDIT.md"
+    },
+    {
+      "suite": "live_postgresql_16_alembic_revalidation",
+      "command": "python -m pytest tests/test_phase2_persistence.py tests/test_phase1_3_audit.py -k postgresql -v --tb=short",
+      "environment": "postgresql_16_alpine_port_55435",
+      "collected": 20,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 18,
+      "duration_sec": 6.02,
+      "result": "PASSED",
+      "evidence_location": "docs/innodata/PHASE_4_6_INFRASTRUCTURE_VERIFICATION.md"
+    },
+    {
+      "suite": "bandit_sast_and_compileall",
+      "command": "python -m compileall -q . && python -m bandit -r api core worker services -ll",
+      "environment": "sandbox_windows_py314",
+      "collected": 11423,
+      "passed": 11423,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "duration_sec": null,
+      "result": "PASSED (0 Medium, 0 High)",
+      "evidence_location": "docs/innodata/PHASE_4_6_AUDIT_SECURITY_FINDINGS.md"
+    },
+    {
+      "suite": "phase4_orchestration_offline_with_audit_regressions",
+      "command": "python -m pytest tests/test_phase4_orchestration.py -k \"not live_redis\" -v --tb=short",
+      "environment": "sandbox_sqlite_windows_py314",
+      "collected": 7,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 1,
+      "duration_sec": 173.83,
+      "result": "PASSED",
+      "evidence_location": "docs/innodata/PHASE_4_6_DEBUGGING_AUDIT.md"
+    },
+    {
+      "suite": "phase5_6_and_coordinator_docker_e2e",
+      "command": "python -m pytest tests/test_phase5_repo_acquisition.py tests/test_phase6_execution_runner.py tests/test_phase5_6_e2e_click.py -v --tb=short",
+      "environment": "windows_host_with_docker_29_5_3_pinned_runner",
+      "collected": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "duration_sec": 107.80,
+      "result": "PASSED",
+      "evidence_location": "docs/innodata/PHASE_4_6_INFRASTRUCTURE_VERIFICATION.md"
+    },
+    {
+      "suite": "phase4_live_redis_postgresql_celery_worker",
+      "command": "python -m pytest tests/test_phase4_orchestration.py -k live_redis -v --tb=short",
+      "environment": "postgresql_16_alpine_55435_redis_7_alpine_56381_docker_29_5_3",
+      "collected": 7,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 6,
+      "duration_sec": 76.16,
+      "result": "PASSED",
+      "evidence_location": "docs/innodata/PHASE_4_6_INFRASTRUCTURE_VERIFICATION.md"
+    },
+    {
+      "suite": "frontend_vitest_and_vite_build",
+      "command": "npm test && npm run build",
+      "environment": "node_v22_19_0_npm_11_6_0",
+      "collected": 6,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "duration_sec": 8.50,
+      "result": "PASSED",
+      "evidence_location": "docs/innodata/PHASE_1_3_REVALIDATION_FOR_PHASE_4_6_AUDIT.md"
+    }
+  ]
+}

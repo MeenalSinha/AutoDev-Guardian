@@ -27,10 +27,11 @@ import subprocess
 import tempfile
 import tomllib
 from typing import Any, Optional
+import uuid
 
 from sqlalchemy.orm import Session
 
-from core.artifacts import ArtifactStore
+from core.artifacts import ArtifactSizeLimitError, ArtifactStore
 from core.config import Settings, get_settings
 from core.models import Artifact, RepositorySnapshot
 from core.path_manager import PathManager, validate_identifier
@@ -133,10 +134,12 @@ class SelectedCommit:
 
 
 def _safe_git_env() -> dict[str, str]:
-    """Minimal environment stripped of all application/provider/database secrets."""
+    """Minimal environment stripped of secrets and host gitconfig/credential hooks."""
     env: dict[str, str] = {
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ASKPASS": "",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
         "LC_ALL": "C",
     }
     if "PATH" in os.environ:
@@ -807,11 +810,10 @@ def archive_commit_to_artifact(
 
     slug_safe = repo_slug.replace("/", "_")
     logical_name = f"{slug_safe}_{commit_sha[:12]}_snapshot.tar.gz"
-
-    with tempfile.NamedTemporaryFile(
-        prefix="rtf_arch_", suffix=".tar.gz", delete=False
-    ) as tmp:
-        tmp_path = Path(tmp.name)
+    pm = PathManager.from_settings(cfg)
+    pm.ensure_base_directories()
+    arch_dir = pm.get_temp_dir(f"arch_{uuid.uuid4().hex[:12]}", create=True)
+    tmp_path = arch_dir / logical_name
 
     try:
         proc = run_git_command(
@@ -824,13 +826,15 @@ def archive_commit_to_artifact(
             raise RepoAcquisitionError(
                 f"git archive failed for '{commit_sha}': {redact_string(proc.stderr.strip())}"
             )
+        archive_size = tmp_path.stat().st_size
+        if archive_size > store.max_artifact_size_bytes:
+            raise ArtifactSizeLimitError(
+                f"Snapshot archive size {archive_size} bytes exceeds limit "
+                f"{store.max_artifact_size_bytes} bytes."
+            )
         archive_bytes = tmp_path.read_bytes()
     finally:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+        pm.cleanup_temp_dir(arch_dir)
 
     return store.store_bytes(
         db,

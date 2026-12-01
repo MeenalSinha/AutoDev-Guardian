@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
-from typing import Any, Optional, Protocol
+from typing import Any, Callable, Optional, Protocol
 import xml.etree.ElementTree as StdET
 
 from defusedxml import ElementTree as DefusedET
@@ -49,6 +49,7 @@ class ContainerExecutorProtocol(Protocol):
         job_id: Optional[str] = None,
         snapshot_id: Optional[str] = None,
         owner_id: Optional[str] = None,
+        heartbeat_callback: Optional[Callable[[], None]] = None,
     ) -> dict[str, Any]:
         ...
 
@@ -287,6 +288,7 @@ class BaselineRunner:
         job_id: Optional[str] = None,
         tag_object_sha: Optional[str] = None,
         package_version: Optional[str] = None,
+        heartbeat_callback: Optional[Callable[[], None]] = None,
     ) -> BaselineRunOutcome:
         """
         Run baseline verification inside the configured isolated Docker container.
@@ -330,6 +332,7 @@ class BaselineRunner:
             job_id=job_id,
             snapshot_id=snapshot_id,
             owner_id=owner_id,
+            heartbeat_callback=heartbeat_callback,
         )
 
         classification = raw_result.get("classification", "FAILED")
@@ -358,7 +361,19 @@ class BaselineRunner:
         else:
             counts = summary_counts
 
-        if classification == "SUCCESS" and counts.failed == 0 and counts.errors == 0:
+        collection_incomplete = (
+            bool(collect_stats.collection_errors)
+            or not collect_stats.nodeids
+            or xml_counts is None
+            or counts.total_collected <= 0
+        )
+
+        if (
+            classification == "SUCCESS"
+            and not collection_incomplete
+            and counts.failed == 0
+            and counts.errors == 0
+        ):
             status = "passed"
             failure_classification = None
             failure_details = None
@@ -368,11 +383,19 @@ class BaselineRunner:
             failure_details = str(raw_result.get("error_message") or stderr or "Execution blocked")
         else:
             status = "failed"
-            failure_classification = classification
-            base_err = (
-                raw_result.get("error_message")
-                or f"Baseline tests failed (failed={counts.failed}, errors={counts.errors})."
-            )
+            failure_classification = classification if classification != "SUCCESS" else "FAILED"
+            if collection_incomplete and classification == "SUCCESS":
+                base_err = (
+                    "Baseline test collection or JUnit report incomplete: "
+                    f"nodeids={len(collect_stats.nodeids)}, "
+                    f"collection_errors={len(collect_stats.collection_errors)}, "
+                    f"xml_present={xml_counts is not None}, total_collected={counts.total_collected}."
+                )
+            else:
+                base_err = (
+                    raw_result.get("error_message")
+                    or f"Baseline tests failed (failed={counts.failed}, errors={counts.errors})."
+                )
             stderr_tail = (stderr or stdout or "").strip()[-1200:]
             failure_details = f"{base_err} | output_tail={stderr_tail}" if stderr_tail else str(base_err)
 

@@ -77,6 +77,27 @@ services:
       retries: 5
       start_period: 15s
 
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      POST: 1
+      INFO: 1
+      PING: 1
+      EXEC: 0
+      VOLUMES: 0
+      NETWORKS: 0
+      BUILD: 0
+      SWARM: 0
+      AUTH: 0
+      SECRETS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - runner_control
+    restart: unless-stopped
+
   worker:
     build:
       context: ./backend
@@ -93,6 +114,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      docker-proxy:
+        condition: service_started
+    networks:
+      - default
+      - runner_control
     environment:
       APP_ENV: ${APP_ENV:-development}
       DEMO_MODE: ${DEMO_MODE:-false}
@@ -104,6 +130,7 @@ services:
       REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379/0}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
       DATA_ROOT: /app/var
+      RTF_DOCKER_ENDPOINT: ${RTF_DOCKER_ENDPOINT:-tcp://docker-proxy:2375}
       LOG_FORMAT: ${LOG_FORMAT:-console}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
@@ -113,6 +140,31 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
+
+  beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: >
+      python -m celery -A worker.celery_app:celery_app beat
+      --loglevel=INFO
+    volumes:
+      - backend_data:/app/var
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://repotask:${POSTGRES_PASSWORD}@postgres:5432/repotask_forge}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379/0}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+      DATA_ROOT: /app/var
+      RTF_DOCKER_ENDPOINT: ${RTF_DOCKER_ENDPOINT:-tcp://docker-proxy:2375}
+      LOG_FORMAT: ${LOG_FORMAT:-console}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: unless-stopped
 
   frontend:
     build:
@@ -141,3 +193,5 @@ volumes:
 networks:
   default:
     name: autodev-net
+  runner_control:
+    internal: true

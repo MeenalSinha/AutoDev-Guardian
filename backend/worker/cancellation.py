@@ -10,9 +10,11 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.config import Settings, get_settings
+from core.models import GenerationJob
 from core.repositories import JobRepository
 from worker.celery_app import build_redis_client
 
@@ -181,14 +183,19 @@ def is_job_cancelled(
     """
     Check whether job cancellation has been requested across Redis or PostgreSQL.
 
-    If Redis holds the flag but DB hasn't flushed it yet (or vice versa after Redis
-    restart), synchronize deterministically against PostgreSQL.
+    Queries DB columns directly (bypassing stale SQLAlchemy identity-map state)
+    so cross-session cancellations are observed immediately even during long stages.
     """
     cfg = settings or get_settings()
-    job = JobRepository.get(db, job_id)
-    if job is not None and (job.cancel_requested or job.status == "cancelled"):
+    row = db.execute(
+        select(GenerationJob.cancel_requested, GenerationJob.status).where(
+            GenerationJob.id == job_id
+        )
+    ).first()
+    if row is not None and (bool(row[0]) or row[1] == "cancelled"):
         return True
     if is_redis_cancelled(job_id, settings=cfg):
+        job = JobRepository.get(db, job_id)
         if job is not None and not job.cancel_requested:
             job.cancel_requested = True
             db.flush()

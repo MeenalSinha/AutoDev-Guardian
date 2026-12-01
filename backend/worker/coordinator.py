@@ -74,9 +74,24 @@ class StageExecutionContext:
     config_snapshot: dict[str, Any]
     session_factory: Callable[[], Any]
     cancel_checker: Callable[[], bool]
+    job_lease_token: str = ""
 
     def is_cancelled(self) -> bool:
         return self.cancel_checker()
+
+    def heartbeat(self) -> None:
+        """Renew both job and running stage leases; raises StaleExecutionLeaseError if preempted."""
+        if not self.job_lease_token:
+            return
+        with self.session_factory() as db:
+            JobRepository.renew_stage_and_job_lease(
+                db,
+                self.job_id,
+                self.stage_def.stage_id,
+                job_lease_token=self.job_lease_token,
+                stage_lease_token=self.lease_token,
+                lease_duration_sec=self.settings.job_lease_duration_sec,
+            )
 
     def log(self, message: str, *, level: str = "INFO", details: Optional[dict[str, Any]] = None) -> None:
         with self.session_factory() as db:
@@ -375,6 +390,7 @@ def execute_generation_job(
             config_snapshot=config_snapshot,
             session_factory=session_factory,
             cancel_checker=_check_cancelled,
+            job_lease_token=job_lease_token,
         )
 
         try:
