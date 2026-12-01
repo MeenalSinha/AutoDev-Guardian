@@ -1,12 +1,12 @@
 # RepoTask Forge (formerly AutoDev-Guardian)
 
-> Automated, repository-aware coding benchmark and Harbor `0.25.x` task-generation platform — Phases 1–10 foundation, distributed worker orchestration, repository acquisition, isolated Docker execution, repository intelligence, AI gateway, autonomous feature discovery, novelty verification, and anti-leakage specification generation implemented and verified.
+> Automated, repository-aware coding benchmark and Harbor `0.25.x` task-generation platform — Phases 1–13 foundation, distributed worker orchestration, repository acquisition, isolated Docker execution, repository intelligence, AI gateway, autonomous feature discovery, novelty verification, anti-leakage specification generation, reference patch generation/verification, differential feature & regression test generation, and Harbor `0.25.0` task packaging implemented and verified.
 
 RepoTask Forge transforms an officially allowlisted target repository (`pallets/click`, `colinhacks/zod`, or `open-source-parsers/jsoncpp`) into five substantively different feature-development benchmark tasks without mutating or conflating the target benchmark repository with the Forge application codebase.
 
 ---
 
-## Current Implementation Status (Phases 0–10 Complete)
+## Current Implementation Status (Phases 0–13 Complete)
 
 - **Phase 0 — Verification & Baseline Selection:**
   - Verified benchmark baseline: `pallets/click` tag `8.5.1`, commit SHA `cf19179e8e2fd54c601378cec9e0d21bb12b6fb1` (recorded in [`docs/innodata/BASELINE_METADATA.json`](docs/innodata/BASELINE_METADATA.json)).
@@ -16,8 +16,8 @@ RepoTask Forge transforms an officially allowlisted target repository (`pallets/
   - Explicit dotenv loading (`RTF_ENV_FILE` or `backend/.env` only; never walks parent directories).
   - Centralized log/audit secret redaction (`backend/core/redaction.py`), `PathManager` canonical confinement (`backend/core/path_manager.py`), externalized repository allowlist (`config/repositories.yaml`, `backend/core/repo_allowlist.py`), explicit AI/GitLab error propagation (no silent demo fallback), and pure-ASGI `RequestCorrelationMiddleware` (`X-Request-ID`).
 - **Phase 2 — Database Layer, Alembic Migrations & Content-Addressed Artifact Storage:**
-  - SQLAlchemy 2.0 ORM (`24` Forge & legacy tables via Alembic `0003_phases_7_10_features.py`) and `DatabaseManager` (`backend/core/database.py`).
-  - Alembic schema migrations (`0001_initial_repotask_schema.py`, `0002_phases_4_6_runner.py`, `0003_phases_7_10_features.py`) verified against live PostgreSQL 16 (`alembic upgrade head`, round-trip `downgrade base`, and zero-drift `alembic check`).
+  - SQLAlchemy 2.0 ORM (`24` Forge & legacy tables via Alembic `0004_phases_11_13_tasks.py`) and `DatabaseManager` (`backend/core/database.py`).
+  - Alembic schema migrations (`0001_initial_repotask_schema.py`, `0002_phases_4_6_runner.py`, `0003_phases_7_10_features.py`, `0004_phases_11_13_tasks.py`) verified against live PostgreSQL 16 (`alembic upgrade head`, round-trip downgrade/upgrade, and zero-drift `alembic check`).
   - Persistent database-backed `PipelineState` (`backend/core/state.py`) and SHA-256 `ArtifactStore` (`backend/core/artifacts.py`).
 - **Phase 3 — Authentication, RBAC, Ownership & Audit Logging:**
   - Argon2id + HS256 JWT authentication, policy-controlled registration, SlowAPI rate limiting, RBAC guards (`admin`, `operator`, `viewer`), anti-IDOR resource ownership (`404`), admin bootstrap CLI (`backend/manage.py bootstrap-admin`), secret-redacted `AuditLog`, and ASGI body size limits (`400`/`413`).
@@ -38,7 +38,13 @@ RepoTask Forge transforms an officially allowlisted target repository (`pallets/
   - Subsystem-grounded `DiscoveryService` (`backend/services/discovery_service.py`) with deterministic bug-fix/refactor rejection and 5-dimension explainable scoring; deterministic `NoveltyVerifier` (`backend/services/novelty_verifier.py`) checking AST symbols & inherited parameters, decorators, docs/changelogs, read-only upstream Git history, and pairwise deduplication to select `>=5` diverse `verified_novel` tasks.
 - **Phase 10 — Feature Specification & Anti-Leakage Linter (Stage 8):**
   - `SpecGenerator` & `SpecLinter` (`backend/services/spec_generator.py`, `backend/services/spec_linter.py`) producing immutable, SHA-256 locked `instruction.md` artifacts guaranteed free of hidden tests, diffs, verifier paths, internal workspace IDs, or vague acceptance criteria.
-- **Phases 11–19:** Reference patch generation, feature/regression test generation, Harbor `0.25.x` packaging, NOP/ORACLE validation, mutation/diversity gates, UI redesign, and final competition run remain scheduled (`BLOCKED` honestly at Stage 9).
+- **Phase 11 — Reference Patch Generation & Verification (Stage 9):**
+  - `PatchGenerator` & `PatchVerifier` (`backend/services/patch_generator.py`, `backend/services/patch_verifier.py`, `backend/services/offline_policy.py`) emitting `ImplementationPlan`, SHA-256-verified unified diffs, and LF `solution/solve.sh` scripts validated via static path/binary/symlink rules, disposable git clone `git apply --check`, AST delta offline/security policy, and isolated Docker `py_compile`.
+- **Phase 12 — Feature Test Generation, Regression Selection & Differential Validation (Stages 10–11):**
+  - Spec-only `TestGenerator` (`backend/services/test_generator.py`), Phase 7 impact-ranked `RegressionSelector` (`backend/services/regression_selector.py`), offline LF `tests/test.sh` reward script, and `DifferentialValidator` (`backend/services/differential_validator.py`) proving `NOP=0` (baseline feature fail & regression pass) and `ORACLE=1` (patched full pass) inside isolated Docker containers.
+- **Phase 13 — Harbor `0.25.x` Task Packager & Lint Gate (Stage 12):**
+  - `HarborPackager` (`backend/services/harbor_packager.py`) atomically emitting Harbor `0.25.0` schema `1.4` directories (`instruction.md`, `tomli_w` `task.toml`, digest-pinned non-root `environment/Dockerfile`, `solution/`, `tests/`), deterministic `.tar.gz` SHA-256 manifests, visibility separation checks, and live `harbor lint --json` + `Task.is_valid_dir()` validation.
+- **Phases 14–19:** Live Harbor `nop`/`oracle` runner orchestration, mutation testing, pairwise diversity gating, evidence bundle export, frontend redesign, and final competition submission remain scheduled (`BLOCKED` honestly at Stage 13 `nop_validation`).
 
 ---
 

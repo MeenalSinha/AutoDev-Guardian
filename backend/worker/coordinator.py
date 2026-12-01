@@ -543,6 +543,8 @@ def execute_generation_job(
 
 from worker.stage_handlers import register_phase5_6_handlers  # noqa: E402
 from worker.stage_handlers_phase7_10 import register_phase7_10_handlers  # noqa: E402
+from worker.stage_handlers_phase11_13 import register_phase11_13_handlers  # noqa: E402
 
 register_phase5_6_handlers(DEFAULT_STAGE_REGISTRY)
 register_phase7_10_handlers(DEFAULT_STAGE_REGISTRY)
+register_phase11_13_handlers(DEFAULT_STAGE_REGISTRY)

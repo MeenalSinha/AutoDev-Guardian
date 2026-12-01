@@ -168,6 +168,39 @@ This document describes all centralized configuration settings validated by `bac
 | `SPEC_MAX_INSTRUCTION_CHARS` | Max rendered `instruction.md` size | Optional | `int` | `24000` | `1000 <= val <= 100000`. | No |
 | `SPEC_FORBIDDEN_PATH_MARKERS` | Blocked Harbor/verifier markers | Optional | `list[str]` (CSV/JSON) | `/logs/verifier,reward.txt,fail_to_pass.json,pass_to_pass.json,solution.patch,reference.patch,solution/solve.sh,tests/test.sh` | Triggers `LEAK_VERIFIER_INTERNALS` finding. | No |
 
+### Reference Patch Generation & Verification (Phase 11)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `PATCH_MAX_REPAIR_ATTEMPTS` (`RTF_PATCH_MAX_REPAIR_ATTEMPTS`) | Patch generation repair attempts | Optional | `int` | `3` | `1 <= val <= 10`. | No |
+| `PATCH_MAX_BYTES` (`RTF_PATCH_MAX_BYTES`) | Maximum patch payload bytes | Optional | `int` | `524288` | `4096 <= val <= 5242880`. | No |
+| `PATCH_MAX_FILES` / `PATCH_MAX_DIFF_LINES` | Patch file and line count ceilings | Optional | `int` | `25` / `2500` | Prevents overly broad reference diffs. | No |
+| `PATCH_CONTEXT_TOP_K` / `PATCH_CONTEXT_MAX_FILE_BYTES` | Baseline context budget per task | Optional | `int` | `8` / `32768` | Bounded per-file retrieval excerpts. | No |
+| `PATCH_SYNTAX_CHECK_TIMEOUT_SEC` | Docker `py_compile` syntax timeout | Optional | `int` | `120` | `10 <= val <= 900`. | No |
+| `PATCH_REQUIRE_CLEAN_GIT_APPLY` | Enforce `git apply --check` clean | Optional | `bool` | `true` | Disposable clone under `TEMP_ROOT`. | No |
+| `PATCH_FORBIDDEN_PATH_PREFIXES` | Protected repository path prefixes | Optional | `list[str]` | `.git/,tests/,test/,.github/,solution/,environment/,.env` | Rejected before git apply. | No |
+| `PATCH_FORBIDDEN_IMPORTS` / `PATCH_FORBIDDEN_CALLS` | AST offline/security policy denylists | Optional | `list[str]` | `socket,urllib,urllib3,requests,httpx,...` / `eval,exec,...` | Enforced on patch AST delta. | No |
+
+### Feature Test Generation & Differential Validation (Phase 12)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `TESTGEN_MAX_REPAIR_ATTEMPTS` | Feature test generation repair limit | Optional | `int` | `3` | `1 <= val <= 10`. | No |
+| `TESTGEN_MAX_FILE_BYTES` | Maximum generated pytest file size | Optional | `int` | `262144` | `4096 <= val <= 2097152`. | No |
+| `TESTGEN_EXECUTION_TIMEOUT_SEC` | Docker baseline failure check timeout | Optional | `int` | `180` | `15 <= val <= 1800`. | No |
+| `TESTGEN_MIN_TEST_FUNCTIONS` | Minimum non-tautological `test_*` functions | Optional | `int` | `3` | `1 <= val <= 50`. | No |
+| `TESTGEN_FORBIDDEN_IMPORTS` / `TESTGEN_FORBIDDEN_CALLS` | Test AST offline/security denylists | Optional | `list[str]` | `socket,requests,...,pip` / `eval,exec,subprocess.*,...` | Enforced before Docker baseline run. | No |
+| `REGRESSION_MIN_TESTS` / `REGRESSION_MAX_TESTS` | Baseline `pass_to_pass` selection bounds | Optional | `int` | `5` / `30` | Impact-ranked via Phase 7 graph. | No |
+| `REGRESSION_TIMEOUT_SEC` | Docker differential subset timeout | Optional | `int` | `240` | `15 <= val <= 1800`. | No |
+
+### Harbor Packaging & Lint Validation (Phase 13)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `HARBOR_OUTPUT_ROOT` (`RTF_HARBOR_OUTPUT_ROOT`) | Output directory for packaged tasks | Optional | `Path` | `<DATA_ROOT>/generated_tasks` | Canonicalized non-root output path. | No |
+| `HARBOR_CLI_EXECUTABLE` / `HARBOR_SCHEMA_VERSION` | Harbor CLI binary and TOML schema version | Optional | `str` | `harbor` / `1.4` | Validated via `TaskConfig` & `harbor lint`. | No |
+| `HARBOR_BASE_DOCKER_IMAGE` | Digest-pinned base Dockerfile image | Optional | `str` | `python:3.12-slim@sha256:423ed6ab...` | Pinned digest satisfies `unpinned-image`. | No |
+| `HARBOR_RUNNER_DOCKERFILE_USER` / `UID` / `GID` | Non-root container user settings | Optional | `str` / `int` | `rtf` / `10001` / `10001` | Satisfies Harbor `root-agent` lint check. | No |
+| `HARBOR_VERIFIER_ENVIRONMENT_MODE` / `HARBOR_LINT_IGNORED_RULES` | Shared verifier config & lint ignore list | Optional | `str` / `list[str]` | `shared` / `shared-verifier` | Written to `[metadata.harbor.lint]`. | No |
+| `HARBOR_LINT_TIMEOUT_SEC` / `HARBOR_MAX_TASKS_PER_JOB` | Harbor CLI timeout and task ceiling | Optional | `int` | `60` / `5` | `5..300` / `1..20`. | No |
+
 ### Observability
 | Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
 |---|---|---|---|---|---|---|

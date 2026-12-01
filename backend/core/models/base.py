@@ -72,6 +72,9 @@ LLM_CALL_STATUSES = ("success", "repaired", "failed", "budget_exceeded", "rate_l
 LLM_TOKEN_SOURCES = ("provider_reported", "locally_estimated", "unavailable")
 LLM_COST_STATUSES = ("computed", "unavailable")
 SPEC_LINT_STATUSES = ("pending", "passed", "failed")
+PATCH_VERIFICATION_STATUSES = ("pending", "passed", "failed")
+DIFFERENTIAL_VALIDATION_STATUSES = ("pending", "passed", "failed")
+HARBOR_PACKAGE_STATUSES = ("pending", "packaged", "lint_failed", "failed")
 VALIDATION_MODES = ("nop", "oracle", "mutation")
 VALIDATION_STATUSES = ("passed", "failed", "crashed")
 QUALITY_VERDICTS = ("accepted", "rejected")
@@ -80,8 +83,12 @@ ARTIFACT_TYPES = (
     "repo_index",
     "analysis_report",
     "feature_spec",
+    "impl_plan",
     "reference_patch",
+    "solve_script",
     "test_suite",
+    "test_manifest",
+    "verifier_script",
     "harbor_package",
     "validation_log",
     "quality_report",

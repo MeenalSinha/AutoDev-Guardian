@@ -1137,6 +1137,361 @@ class Settings(BaseSettings):
         ),
     )
 
+    # ── Phase 11: Reference Patch Generation & Verification ──────────────────
+    patch_max_repair_attempts: int = Field(
+        default=3,
+        validation_alias=AliasChoices(
+            "RTF_PATCH_MAX_REPAIR_ATTEMPTS", "PATCH_MAX_REPAIR_ATTEMPTS"
+        ),
+        ge=1,
+        le=10,
+    )
+    patch_max_bytes: int = Field(
+        default=524_288,
+        validation_alias=AliasChoices("RTF_PATCH_MAX_BYTES", "PATCH_MAX_BYTES"),
+        ge=4096,
+        le=5_242_880,
+    )
+    patch_max_files: int = Field(
+        default=25,
+        validation_alias=AliasChoices("RTF_PATCH_MAX_FILES", "PATCH_MAX_FILES"),
+        ge=1,
+        le=200,
+    )
+    patch_max_diff_lines: int = Field(
+        default=2500,
+        validation_alias=AliasChoices("RTF_PATCH_MAX_DIFF_LINES", "PATCH_MAX_DIFF_LINES"),
+        ge=20,
+        le=50_000,
+    )
+    patch_context_top_k: int = Field(
+        default=8,
+        validation_alias=AliasChoices("RTF_PATCH_CONTEXT_TOP_K", "PATCH_CONTEXT_TOP_K"),
+        ge=1,
+        le=30,
+    )
+    patch_context_max_file_bytes: int = Field(
+        default=32_768,
+        validation_alias=AliasChoices(
+            "RTF_PATCH_CONTEXT_MAX_FILE_BYTES", "PATCH_CONTEXT_MAX_FILE_BYTES"
+        ),
+        ge=2048,
+        le=262_144,
+    )
+    patch_syntax_check_timeout_sec: int = Field(
+        default=120,
+        validation_alias=AliasChoices(
+            "RTF_PATCH_SYNTAX_CHECK_TIMEOUT_SEC", "PATCH_SYNTAX_CHECK_TIMEOUT_SEC"
+        ),
+        ge=10,
+        le=900,
+    )
+    patch_require_clean_git_apply: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "RTF_PATCH_REQUIRE_CLEAN_GIT_APPLY", "PATCH_REQUIRE_CLEAN_GIT_APPLY"
+        ),
+    )
+    patch_forbidden_path_prefixes: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            ".git/",
+            "tests/",
+            "test/",
+            ".github/",
+            "solution/",
+            "environment/",
+            ".env",
+        ],
+        validation_alias=AliasChoices(
+            "RTF_PATCH_FORBIDDEN_PATH_PREFIXES", "PATCH_FORBIDDEN_PATH_PREFIXES"
+        ),
+    )
+    patch_forbidden_imports: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "socket",
+            "urllib",
+            "urllib3",
+            "requests",
+            "httpx",
+            "aiohttp",
+            "ftplib",
+            "poplib",
+            "imaplib",
+            "smtplib",
+            "telnetlib",
+            "xmlrpc",
+            "ctypes",
+            "cffi",
+            "pty",
+            "paramiko",
+        ],
+        validation_alias=AliasChoices(
+            "RTF_PATCH_FORBIDDEN_IMPORTS", "PATCH_FORBIDDEN_IMPORTS"
+        ),
+    )
+    patch_forbidden_calls: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "eval",
+            "exec",
+            "compile",
+            "__import__",
+            "os.system",
+            "os.popen",
+            "subprocess.run",
+            "subprocess.Popen",
+            "subprocess.call",
+            "subprocess.check_call",
+            "subprocess.check_output",
+            "webbrowser.open",
+        ],
+        validation_alias=AliasChoices(
+            "RTF_PATCH_FORBIDDEN_CALLS", "PATCH_FORBIDDEN_CALLS"
+        ),
+    )
+
+    # ── Phase 12: Feature Test Generation, Regression & Differential Validation ──
+    testgen_max_repair_attempts: int = Field(
+        default=3,
+        validation_alias=AliasChoices(
+            "RTF_TESTGEN_MAX_REPAIR_ATTEMPTS", "TESTGEN_MAX_REPAIR_ATTEMPTS"
+        ),
+        ge=1,
+        le=10,
+    )
+    testgen_max_file_bytes: int = Field(
+        default=262_144,
+        validation_alias=AliasChoices(
+            "RTF_TESTGEN_MAX_FILE_BYTES", "TESTGEN_MAX_FILE_BYTES"
+        ),
+        ge=4096,
+        le=2_097_152,
+    )
+    testgen_execution_timeout_sec: int = Field(
+        default=180,
+        validation_alias=AliasChoices(
+            "RTF_TESTGEN_EXECUTION_TIMEOUT_SEC", "TESTGEN_EXECUTION_TIMEOUT_SEC"
+        ),
+        ge=15,
+        le=1800,
+    )
+    testgen_context_top_k: int = Field(
+        default=6,
+        validation_alias=AliasChoices(
+            "RTF_TESTGEN_CONTEXT_TOP_K", "TESTGEN_CONTEXT_TOP_K"
+        ),
+        ge=1,
+        le=20,
+    )
+    testgen_min_test_functions: int = Field(
+        default=3,
+        validation_alias=AliasChoices(
+            "RTF_TESTGEN_MIN_TEST_FUNCTIONS", "TESTGEN_MIN_TEST_FUNCTIONS"
+        ),
+        ge=1,
+        le=50,
+    )
+    testgen_forbidden_imports: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "socket",
+            "urllib",
+            "urllib3",
+            "requests",
+            "httpx",
+            "aiohttp",
+            "ftplib",
+            "smtplib",
+            "ctypes",
+            "cffi",
+            "pty",
+            "paramiko",
+            "pip",
+        ],
+        validation_alias=AliasChoices(
+            "RTF_TESTGEN_FORBIDDEN_IMPORTS", "TESTGEN_FORBIDDEN_IMPORTS"
+        ),
+    )
+    testgen_forbidden_calls: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "eval",
+            "exec",
+            "compile",
+            "__import__",
+            "os.system",
+            "os.popen",
+            "subprocess.run",
+            "subprocess.Popen",
+            "subprocess.call",
+            "subprocess.check_call",
+            "subprocess.check_output",
+            "webbrowser.open",
+        ],
+        validation_alias=AliasChoices(
+            "RTF_TESTGEN_FORBIDDEN_CALLS", "TESTGEN_FORBIDDEN_CALLS"
+        ),
+    )
+    regression_min_tests: int = Field(
+        default=5,
+        validation_alias=AliasChoices("RTF_REGRESSION_MIN_TESTS", "REGRESSION_MIN_TESTS"),
+        ge=1,
+        le=500,
+    )
+    regression_max_tests: int = Field(
+        default=30,
+        validation_alias=AliasChoices("RTF_REGRESSION_MAX_TESTS", "REGRESSION_MAX_TESTS"),
+        ge=1,
+        le=500,
+    )
+    regression_timeout_sec: int = Field(
+        default=240,
+        validation_alias=AliasChoices("RTF_REGRESSION_TIMEOUT_SEC", "REGRESSION_TIMEOUT_SEC"),
+        ge=15,
+        le=1800,
+    )
+
+    # ── Phase 13: Harbor Packaging & Lint ────────────────────────────────────
+    harbor_output_root: Optional[Path] = Field(
+        default=None,
+        validation_alias=AliasChoices("RTF_HARBOR_OUTPUT_ROOT", "HARBOR_OUTPUT_ROOT"),
+    )
+    harbor_cli_executable: str = Field(
+        default="harbor",
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_CLI_EXECUTABLE", "HARBOR_CLI_EXECUTABLE"
+        ),
+    )
+    harbor_schema_version: str = Field(
+        default="1.4",
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_SCHEMA_VERSION", "HARBOR_SCHEMA_VERSION"
+        ),
+    )
+    harbor_expected_cli_version_prefix: str = Field(
+        default="0.25",
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_EXPECTED_CLI_VERSION_PREFIX", "HARBOR_EXPECTED_CLI_VERSION_PREFIX"
+        ),
+    )
+    harbor_base_docker_image: str = Field(
+        default="python:3.12-slim@sha256:423ed6ab25b1921a477529254bfeeabf5855151dc2c3141699a1bfc852199fbf",
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_BASE_DOCKER_IMAGE", "HARBOR_BASE_DOCKER_IMAGE"
+        ),
+    )
+    harbor_runner_dockerfile_user: str = Field(
+        default="rtf",
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_RUNNER_DOCKERFILE_USER", "HARBOR_RUNNER_DOCKERFILE_USER"
+        ),
+    )
+    harbor_runner_uid: int = Field(
+        default=10001,
+        validation_alias=AliasChoices("RTF_HARBOR_RUNNER_UID", "HARBOR_RUNNER_UID"),
+        ge=1000,
+        le=65534,
+    )
+    harbor_runner_gid: int = Field(
+        default=10001,
+        validation_alias=AliasChoices("RTF_HARBOR_RUNNER_GID", "HARBOR_RUNNER_GID"),
+        ge=1000,
+        le=65534,
+    )
+    harbor_pip_pin: str = Field(
+        default="26.3",
+        validation_alias=AliasChoices("RTF_HARBOR_PIP_PIN", "HARBOR_PIP_PIN"),
+    )
+    harbor_setuptools_pin: str = Field(
+        default="84.2.1",
+        validation_alias=AliasChoices("RTF_HARBOR_SETUPTOOLS_PIN", "HARBOR_SETUPTOOLS_PIN"),
+    )
+    harbor_wheel_pin: str = Field(
+        default="0.48.0",
+        validation_alias=AliasChoices("RTF_HARBOR_WHEEL_PIN", "HARBOR_WHEEL_PIN"),
+    )
+    harbor_pytest_pin: str = Field(
+        default="9.2.0",
+        validation_alias=AliasChoices("RTF_HARBOR_PYTEST_PIN", "HARBOR_PYTEST_PIN"),
+    )
+    harbor_flit_core_pin: str = Field(
+        default="4.2.0",
+        validation_alias=AliasChoices("RTF_HARBOR_FLIT_CORE_PIN", "HARBOR_FLIT_CORE_PIN"),
+    )
+    harbor_packaging_pin: str = Field(
+        default="26.4",
+        validation_alias=AliasChoices("RTF_HARBOR_PACKAGING_PIN", "HARBOR_PACKAGING_PIN"),
+    )
+    harbor_agent_timeout_sec: float = Field(
+        default=900.0,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_AGENT_TIMEOUT_SEC", "HARBOR_AGENT_TIMEOUT_SEC"
+        ),
+        ge=30.0,
+        le=7200.0,
+    )
+    harbor_verifier_timeout_sec: float = Field(
+        default=900.0,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_VERIFIER_TIMEOUT_SEC", "HARBOR_VERIFIER_TIMEOUT_SEC"
+        ),
+        ge=30.0,
+        le=7200.0,
+    )
+    harbor_env_build_timeout_sec: float = Field(
+        default=600.0,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_ENV_BUILD_TIMEOUT_SEC", "HARBOR_ENV_BUILD_TIMEOUT_SEC"
+        ),
+        ge=30.0,
+        le=3600.0,
+    )
+    harbor_env_cpus: int = Field(
+        default=2,
+        validation_alias=AliasChoices("RTF_HARBOR_ENV_CPUS", "HARBOR_ENV_CPUS"),
+        ge=1,
+        le=32,
+    )
+    harbor_env_memory_mb: int = Field(
+        default=4096,
+        validation_alias=AliasChoices("RTF_HARBOR_ENV_MEMORY_MB", "HARBOR_ENV_MEMORY_MB"),
+        ge=256,
+        le=65536,
+    )
+    harbor_env_storage_mb: int = Field(
+        default=10240,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_ENV_STORAGE_MB", "HARBOR_ENV_STORAGE_MB"
+        ),
+        ge=512,
+        le=131072,
+    )
+    harbor_verifier_environment_mode: str = Field(
+        default="shared",
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_VERIFIER_ENVIRONMENT_MODE", "HARBOR_VERIFIER_ENVIRONMENT_MODE"
+        ),
+    )
+    harbor_lint_ignored_rules: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["shared-verifier"],
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_LINT_IGNORED_RULES", "HARBOR_LINT_IGNORED_RULES"
+        ),
+    )
+    harbor_lint_timeout_sec: int = Field(
+        default=60,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_LINT_TIMEOUT_SEC", "HARBOR_LINT_TIMEOUT_SEC"
+        ),
+        ge=5,
+        le=300,
+    )
+    harbor_max_tasks_per_job: int = Field(
+        default=5,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_MAX_TASKS_PER_JOB", "HARBOR_MAX_TASKS_PER_JOB"
+        ),
+        ge=1,
+        le=20,
+    )
+
     # ── Runtime Metadata (non-secret) ─────────────────────────────────────────
     loaded_env_file: Optional[Path] = None
 
@@ -1145,6 +1500,12 @@ class Settings(BaseSettings):
         "allowed_git_operations",
         "repo_intel_ignored_dirs",
         "spec_forbidden_path_markers",
+        "patch_forbidden_path_prefixes",
+        "patch_forbidden_imports",
+        "patch_forbidden_calls",
+        "testgen_forbidden_imports",
+        "testgen_forbidden_calls",
+        "harbor_lint_ignored_rules",
         mode="before",
     )
     @classmethod
@@ -1170,6 +1531,7 @@ class Settings(BaseSettings):
         "redis_url",
         "celery_broker_url",
         "celery_result_backend",
+        "harbor_output_root",
         mode="before",
     )
     @classmethod
@@ -1203,6 +1565,11 @@ class Settings(BaseSettings):
         else:
             self.repo_storage_root = self.repo_storage_root.expanduser().resolve(strict=False)
 
+        if self.harbor_output_root is None:
+            self.harbor_output_root = (resolved_data / "generated_tasks").resolve(strict=False)
+        else:
+            self.harbor_output_root = self.harbor_output_root.expanduser().resolve(strict=False)
+
         # Reject root filesystem paths like "/" or "C:\\"
         for label, path in (
             ("data_root", self.data_root),
@@ -1210,6 +1577,7 @@ class Settings(BaseSettings):
             ("artifact_storage_root", self.artifact_storage_root),
             ("temp_root", self.temp_root),
             ("repo_storage_root", self.repo_storage_root),
+            ("harbor_output_root", self.harbor_output_root),
         ):
             if path == Path(path.anchor):
                 raise ValueError(f"{label} cannot point to filesystem root '{path}'.")

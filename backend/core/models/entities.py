@@ -402,24 +402,52 @@ class ReferencePatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("spec_id", "version", name="uq_patch_spec_version"),
         Index("ix_reference_patches_spec_id", "spec_id"),
+        Index("ix_reference_patches_verification_status", "verification_status"),
     )
 
     spec_id: Mapped[str] = mapped_column(
         UUIDStrType, ForeignKey("feature_specifications.id", ondelete="CASCADE"), nullable=False
     )
+    snapshot_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("repository_snapshots.id", ondelete="SET NULL"), nullable=True
+    )
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    base_commit: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    plan_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
     patch_artifact_id: Mapped[Optional[str]] = mapped_column(
         UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
     )
+    solve_sh_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    patch_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     files_changed_json: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
     lines_added: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     lines_removed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     git_apply_clean: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     sast_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    verification_status: Mapped[str] = mapped_column(
+        String(32), default="pending", nullable=False
+    )
+    verification_report_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    repair_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    provider: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    llm_cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     specification: Mapped["FeatureSpecification"] = relationship(back_populates="reference_patches")
+    plan_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[plan_artifact_id]
+    )
     patch_artifact: Mapped[Optional["Artifact"]] = relationship(
         foreign_keys=[patch_artifact_id]
+    )
+    solve_sh_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[solve_sh_artifact_id]
     )
     test_suites: Mapped[list["TestSuite"]] = relationship(
         back_populates="reference_patch", cascade="all, delete-orphan"
@@ -431,6 +459,7 @@ class TestSuite(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("patch_id", "version", name="uq_testsuite_patch_version"),
         Index("ix_test_suites_patch_id", "patch_id"),
+        Index("ix_test_suites_diff_status", "differential_status"),
     )
 
     patch_id: Mapped[str] = mapped_column(
@@ -442,11 +471,35 @@ class TestSuite(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     test_files_artifact_id: Mapped[Optional[str]] = mapped_column(
         UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
     )
+    test_sh_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    test_suite_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     offline_policy_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    differential_status: Mapped[str] = mapped_column(
+        String(32), default="pending", nullable=False
+    )
+    criteria_mapping_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    baseline_execution_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    patched_execution_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    selection_report_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    provider: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
     reference_patch: Mapped["ReferencePatch"] = relationship(back_populates="test_suites")
     test_files_artifact: Mapped[Optional["Artifact"]] = relationship(
         foreign_keys=[test_files_artifact_id]
+    )
+    test_sh_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[test_sh_artifact_id]
     )
     harbor_tasks: Mapped[list["HarborTask"]] = relationship(back_populates="test_suite")
 
@@ -456,6 +509,7 @@ class HarborTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("job_id", "task_slug", "task_version", name="uq_harbor_task_version"),
         Index("ix_harbor_tasks_job_id", "job_id"),
+        Index("ix_harbor_tasks_status", "status"),
     )
 
     job_id: Mapped[str] = mapped_column(
@@ -471,7 +525,12 @@ class HarborTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     task_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     base_commit: Mapped[str] = mapped_column(String(40), nullable=False)
     harbor_schema_version: Mapped[str] = mapped_column(String(16), default="1.4", nullable=False)
+    harbor_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    package_dir: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
     lint_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    lint_report_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    manifest_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     package_checksum_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     package_artifact_id: Mapped[Optional[str]] = mapped_column(
         UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
@@ -560,7 +619,8 @@ class Artifact(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "artifact_type IN ('repo_snapshot', 'repo_index', 'analysis_report', 'feature_spec', "
-            "'reference_patch', 'test_suite', 'harbor_package', 'validation_log', "
+            "'impl_plan', 'reference_patch', 'solve_script', 'test_suite', 'test_manifest', "
+            "'verifier_script', 'harbor_package', 'validation_log', "
             "'quality_report', 'evidence_bundle', 'pipeline_export', 'llm_raw_output', 'other')",
             name="ck_artifacts_type",
         ),

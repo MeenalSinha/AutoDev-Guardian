@@ -255,22 +255,23 @@ def handle_baseline_test_verification(ctx: StageExecutionContext) -> StageExecut
             package_version=sel.get("package_version"),
             heartbeat_callback=ctx.heartbeat,
         )
-
-    metrics = {
-        "status": outcome.status,
-        "snapshot_id": sel["snapshot_id"],
-        "execution_run_id": outcome.execution_run_id,
-        "baseline_verification_id": outcome.verification_record.id if outcome.verification_record else None,
-        "total_collected": outcome.counts.total_collected,
-        "passed": outcome.counts.passed,
-        "failed": outcome.counts.failed,
-        "skipped": outcome.counts.skipped,
-        "xfailed": outcome.counts.xfailed,
-        "deselected": outcome.counts.deselected,
-        "duration_sec": outcome.counts.duration_sec,
-        "nodeids_artifact_id": outcome.nodeids_artifact_id,
-        "report_artifact_id": outcome.report_artifact_id,
-    }
+        metrics = {
+            "status": outcome.status,
+            "snapshot_id": sel["snapshot_id"],
+            "execution_run_id": outcome.execution_run_id,
+            "baseline_verification_id": str(outcome.verification_record.id)
+            if outcome.verification_record
+            else None,
+            "total_collected": outcome.counts.total_collected,
+            "passed": outcome.counts.passed,
+            "failed": outcome.counts.failed,
+            "skipped": outcome.counts.skipped,
+            "xfailed": outcome.counts.xfailed,
+            "deselected": outcome.counts.deselected,
+            "duration_sec": outcome.counts.duration_sec,
+            "nodeids_artifact_id": outcome.nodeids_artifact_id,
+            "report_artifact_id": outcome.report_artifact_id,
+        }
 
     if outcome.status == "passed":
         ctx.log(
