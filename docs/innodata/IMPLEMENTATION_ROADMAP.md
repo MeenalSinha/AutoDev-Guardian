@@ -134,15 +134,15 @@
 - **Security:** Validates zero secrets, zero `.git` exposure, and zero test leakage into `environment/`.
 - **Completion Gate:** **PASSED**.
 
-### Phase 14 — Automated Harbor NOP & ORACLE Validation Engine
+### Phase 14 — Automated Harbor NOP & ORACLE Validation Engine **[COMPLETED]**
 - **Objective:** Execute real `harbor run` validation passes (`-a nop` and `-a oracle`) and persist all logs and rewards.
-- **Scope:** `backend/services/harbor_validator.py`.
-- **Tasks:** Execute `harbor run -p <task_dir> -a nop -k 1 -o <out_dir> --no-delete -y` (assert `reward == 0.0`, `exception_info is None`); execute `harbor run -p <task_dir> -a oracle -k 1 -o <out_dir> --no-delete -y` (assert `reward == 1.0`, `exception_info is None`); clean up `--no-delete` containers after capturing logs/artifacts; persist `ValidationRun` rows and trial artifacts; trigger bounded repair loop if `oracle` fails.
+- **Scope:** `backend/services/harbor_validator.py`, `backend/services/harbor_container_cleanup.py`, `backend/services/harbor_repair.py`, `backend/worker/stage_handlers_phase14.py` (Stages 13–14), `backend/alembic/versions/0005_phase14_validation_runs.py`, `backend/api/forge_routes.py`, `docker-compose.yml`.
+- **Tasks:** Execute `harbor run -p <task_dir> -a nop -k 1 -o <out_dir> --job-name <run_name> --no-delete -y` (assert `reward == 0.0`, `exception_info is None`); execute `harbor run -p <task_dir> -a oracle -k 1 -o <out_dir> --job-name <run_name> --no-delete -y` (assert `reward == 1.0`, `exception_info is None`); store all stdout/stderr/result.json/test-stdout artifacts prior to ownership-verified container cleanup; persist extended `ValidationRun` records (with `null` reward / crash classification never converted to `0.0`); isolate Docker socket behind internal `harbor-docker-proxy` + `harbor-worker` on `repotask.validation`; execute bounded ORACLE patch repair creating immutable `v2+` packages and re-running both NOP & ORACLE.
 - **Dependencies:** Phases 6, 13.
-- **Deliverables:** `HarborValidator` service, automated container cleanup hook.
-- **Testing:** End-to-end Harbor trial tests verifying real `0.0` (nop), `1.0` (oracle), and null-reward crash detection.
-- **Security:** Runs Harbor in dedicated worker/runner context without exposing application secrets to containers.
-- **Completion Gate:** Both `nop == 0.0` and `oracle == 1.0` empirically verified via `harbor 0.25.0` CLI.
+- **Deliverables:** `HarborValidator`, `HarborContainerCleanup`, `HarborValidationRepairService`, Stages 13–14 DAG handlers (`oracle_validation` depends on `("harbor_task_packaging", "nop_validation")`), Alembic `0005`, validation API routes, `PHASE_14_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase14_harbor_result_parser.py`, `test_phase14_harbor_commands.py`, `test_phase14_validation_persistence.py`, `test_phase14_container_cleanup.py`, `test_phase14_repair.py`, live Harbor CLI/Docker integration (`test_phase14_harbor_validation.py`), and 5-task Click `8.5.1` E2E (`test_phase14_e2e_five_tasks.py`).
+- **Security:** Runs Harbor with allowlisted env (`shell=False`, secrets stripped) inside dedicated `harbor-worker` connected to internal `harbor-docker-proxy`; strict ownership checks for container cleanup and API access.
+- **Completion Gate:** **PASSED** — Both `nop == 0.0` and `oracle == 1.0` empirically verified via live `harbor 0.25.0` CLI & Docker across all 5 Click `8.5.1` benchmark tasks; Stage 15 (`task_quality_assessment`) remains `BLOCKED`.
 
 ### Phase 15 — Mutation Testing, Task Quality Assessment & Diversity Verification
 - **Objective:** Prove generated feature tests catch deliberately broken implementations and verify 5-task diversity and quality (`REQ-03`, `REQ-15`).

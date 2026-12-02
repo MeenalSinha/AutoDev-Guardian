@@ -172,13 +172,11 @@ def test_dag_registry_has_all_18_stages_and_enforces_dependencies():
     statuses["repo_acquisition"] = "failed"
     assert get_ready_stages(statuses) == []
 
-    # Sequential unlock across diamond edges (nop + oracle -> quality)
+    # Sequential gating: nop_validation -> oracle_validation -> task_quality_assessment
     for sid in ids[:12]:
         statuses[sid] = "completed"
-    ready_validators = sorted(s.stage_id for s in get_ready_stages(statuses))
-    assert ready_validators == ["nop_validation", "oracle_validation"]
+    assert [s.stage_id for s in get_ready_stages(statuses)] == ["nop_validation"]
     statuses["nop_validation"] = "completed"
-    # Quality assessment still blocked until oracle_validation also finishes
     assert [s.stage_id for s in get_ready_stages(statuses)] == ["oracle_validation"]
     statuses["oracle_validation"] = "completed"
     assert [s.stage_id for s in get_ready_stages(statuses)] == ["task_quality_assessment"]

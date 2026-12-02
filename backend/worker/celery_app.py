@@ -125,6 +125,7 @@ def build_celery_app(settings: Optional[Settings] = None) -> Celery:
             "worker.run_pipeline_stage": {"queue": cfg.celery_stage_queue},
             "worker.reconcile_outbox_and_recovery": {"queue": cfg.celery_default_queue},
             "worker.reconcile_orphan_containers": {"queue": cfg.celery_default_queue},
+            "worker.reconcile_harbor_orphan_containers": {"queue": cfg.celery_validation_queue},
             "worker.run_legacy_pipeline": {"queue": cfg.celery_default_queue},
         },
         beat_schedule={
@@ -137,6 +138,11 @@ def build_celery_app(settings: Optional[Settings] = None) -> Celery:
                 "task": "worker.reconcile_orphan_containers",
                 "schedule": float(cfg.runner_cleanup_interval_sec),
                 "options": {"queue": cfg.celery_default_queue},
+            },
+            "reconcile-harbor-orphan-containers": {
+                "task": "worker.reconcile_harbor_orphan_containers",
+                "schedule": float(cfg.runner_cleanup_interval_sec),
+                "options": {"queue": cfg.celery_validation_queue},
             },
         },
         broker_transport_options={
@@ -177,5 +183,9 @@ def get_worker_health(settings: Optional[Settings] = None) -> dict[str, Any]:
         "broker_ok": bool(redis_info["ok"]),
         "worker_reachable": inspect_ok,
         "active_worker_count": len(active_workers),
-        "queues": [cfg.celery_default_queue, cfg.celery_stage_queue],
+        "queues": [
+            cfg.celery_default_queue,
+            cfg.celery_stage_queue,
+            cfg.celery_validation_queue,
+        ],
     }

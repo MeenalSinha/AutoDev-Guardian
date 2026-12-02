@@ -89,6 +89,22 @@ def reconcile_orphan_containers() -> dict[str, Any]:
 
 
 @celery_app.task(
+    name="worker.reconcile_harbor_orphan_containers",
+    acks_late=True,
+)
+def reconcile_harbor_orphan_containers() -> dict[str, Any]:
+    """Periodic maintenance task on the Harbor validation queue removing orphaned Harbor trial containers."""
+    from services.harbor_container_cleanup import HarborContainerCleanup
+
+    cfg = get_settings()
+    cleanup = HarborContainerCleanup(settings=cfg)
+    with get_db() as db:
+        reports = cleanup.reconcile_orphaned_containers(db)
+        db.commit()
+    return {"reconciled": len(reports), "reports": reports}
+
+
+@celery_app.task(
     name="worker.run_legacy_pipeline",
     acks_late=True,
 )

@@ -1153,20 +1153,89 @@ class TaskRepository:
         duration_sec: float = 0.0,
         result_json_artifact_id: Optional[str] = None,
         stdout_artifact_id: Optional[str] = None,
+        job_id: Optional[str] = None,
+        harbor_run_id: Optional[str] = None,
+        harbor_trial_id: Optional[str] = None,
+        attempt_number: int = 1,
+        exit_code: Optional[int] = None,
+        cleanup_status: str = "CLEANUP_PENDING",
+        container_ids_json: Optional[list[str]] = None,
+        output_dir: Optional[str] = None,
+        stderr_artifact_id: Optional[str] = None,
+        test_stdout_artifact_id: Optional[str] = None,
+        validation_metadata_json: Optional[dict[str, Any]] = None,
     ) -> ValidationRun:
         run = ValidationRun(
             harbor_task_id=harbor_task_id,
+            job_id=job_id,
             mode=mode,
             harbor_version=harbor_version,
+            harbor_run_id=harbor_run_id,
+            harbor_trial_id=harbor_trial_id,
+            attempt_number=attempt_number,
             cli_command=cli_command,
+            exit_code=exit_code,
             status=status,
             reward=reward,
             exception_type=exception_type,
+            cleanup_status=cleanup_status,
+            container_ids_json=list(container_ids_json or []),
+            output_dir=output_dir,
             duration_sec=duration_sec,
             result_json_artifact_id=result_json_artifact_id,
             stdout_artifact_id=stdout_artifact_id,
+            stderr_artifact_id=stderr_artifact_id,
+            test_stdout_artifact_id=test_stdout_artifact_id,
+            validation_metadata_json=dict(validation_metadata_json or {}),
         )
         db.add(run)
+        db.flush()
+        return run
+
+    @staticmethod
+    def list_validation_runs_for_task(db: Session, harbor_task_id: str) -> list[ValidationRun]:
+        return list(
+            db.scalars(
+                select(ValidationRun)
+                .where(ValidationRun.harbor_task_id == harbor_task_id)
+                .order_by(ValidationRun.executed_at.asc(), ValidationRun.attempt_number.asc())
+            ).all()
+        )
+
+    @staticmethod
+    def list_validation_runs_for_job(db: Session, job_id: str) -> list[ValidationRun]:
+        return list(
+            db.scalars(
+                select(ValidationRun)
+                .join(HarborTask, ValidationRun.harbor_task_id == HarborTask.id)
+                .where(HarborTask.job_id == job_id)
+                .order_by(ValidationRun.executed_at.asc(), ValidationRun.attempt_number.asc())
+            ).all()
+        )
+
+    @staticmethod
+    def get_validation_run(db: Session, validation_id: str) -> Optional[ValidationRun]:
+        return db.get(ValidationRun, validation_id)
+
+    @staticmethod
+    def update_validation_run_cleanup(
+        db: Session,
+        validation_id: str,
+        *,
+        cleanup_status: str,
+        container_ids_json: Optional[list[str]] = None,
+        cleanup_report: Optional[dict[str, Any]] = None,
+    ) -> Optional[ValidationRun]:
+        run = db.get(ValidationRun, validation_id)
+        if run is None:
+            return None
+        run.cleanup_status = cleanup_status
+        if container_ids_json is not None:
+            run.container_ids_json = list(container_ids_json)
+        if cleanup_report is not None:
+            meta = dict(run.validation_metadata_json or {})
+            meta["cleanup"] = cleanup_report
+            run.validation_metadata_json = meta
         db.flush()
         return run
 
