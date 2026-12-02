@@ -1,0 +1,89 @@
+{
+  "branch": "repotask-forge-phases-15-17",
+  "base_commit_tested": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "repository_slug": "pallets/click",
+  "repository_version": "8.5.1",
+  "phases_verified": [14, 15, 16, 17],
+  "alembic_head": "0006_phases_15_17_evidence",
+  "test_suites": [
+    {
+      "suite": "Phase 14 Independent Revalidation (unit/cleanup/repair/Docker)",
+      "task_id": "task-3895",
+      "passed": 21,
+      "failed": 0,
+      "duration_sec": 178.6
+    },
+    {
+      "suite": "Phase 14 Five-Task Click 8.5.1 Real Harbor Revalidation (10 trials)",
+      "task_id": "task-3904",
+      "passed": 1,
+      "failed": 0,
+      "duration_sec": 1442.03
+    },
+    {
+      "suite": "Phase 15 Quality, Diversity & Phase 4 Orchestration",
+      "task_id": "task-4008",
+      "passed": 8,
+      "deselected": 1,
+      "failed": 0,
+      "duration_sec": 161.7
+    },
+    {
+      "suite": "Phase 15 Real Docker Mutation Tester & Stages 15-16 E2E",
+      "task_id": "task-4081",
+      "passed": 6,
+      "failed": 0,
+      "duration_sec": 214.27
+    },
+    {
+      "suite": "Phase 16 Secret Scanner, Evidence Reporter, Bundle Exporter & Stages 17-18 E2E",
+      "task_id": "task-4458",
+      "passed": 5,
+      "failed": 0,
+      "duration_sec": 48.7
+    },
+    {
+      "suite": "Phase 17 Repo/Job/Task APIs, Durable SSE, Health, Metrics, Security & OpenAPI",
+      "task_id": "task-4329",
+      "passed": 8,
+      "failed": 0,
+      "duration_sec": 17.14
+    },
+    {
+      "suite": "Live PostgreSQL 16 + Redis 7 + Alembic 0006 + Celery Worker E2E",
+      "task_id": "task-4373",
+      "passed": 5,
+      "failed": 0,
+      "alembic_check": "No new upgrade operations detected"
+    },
+    {
+      "suite": "Frontend Vitest & Vite Production Build",
+      "task_id": "task-4363",
+      "vitest_files_passed": 2,
+      "vitest_tests_passed": 6,
+      "vite_build": "passed"
+    },
+    {
+      "suite": "Bandit SAST & Python compileall",
+      "command": "python -m bandit -r backend/api backend/core backend/worker backend/services -ll",
+      "lines_scanned": 30534,
+      "medium_issues": 0,
+      "high_issues": 0
+    },
+    {
+      "suite": "Phases 2, 5, 9, 11, 13, 14 Non-Sandbox Git/Repair/Packager Regression",
+      "task_id": "task-4434",
+      "passed": 29,
+      "deselected": 1,
+      "failed": 0,
+      "duration_sec": 75.61
+    },
+    {
+      "suite": "Combined Stages 1-18 pallets/click 8.5.1 Real Harbor + Docker + FastAPI E2E",
+      "task_id": "task-4460",
+      "passed": 1,
+      "failed": 0,
+      "duration_sec": 1895.25
+    }
+  ]
+}

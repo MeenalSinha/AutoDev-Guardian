@@ -622,6 +622,11 @@ class QualityReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "quality_reports"
     __table_args__ = (
         CheckConstraint("verdict IN ('accepted', 'rejected')", name="ck_quality_verdict"),
+        CheckConstraint(
+            "selection_status IN ('pending', 'selected', 'rejected_quality', 'rejected_diversity')",
+            name="ck_quality_selection_status",
+        ),
+        Index("ix_quality_reports_job_id", "job_id"),
     )
 
     harbor_task_id: Mapped[str] = mapped_column(
@@ -630,18 +635,54 @@ class QualityReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         unique=True,
         nullable=False,
     )
+    job_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=True
+    )
+    rubric_version: Mapped[str] = mapped_column(
+        String(64), default="project-rubric-v1", nullable=False
+    )
+    mutation_threshold_version: Mapped[str] = mapped_column(
+        String(64), default="project-calibrated-v1", nullable=False
+    )
+    mutation_threshold: Mapped[float] = mapped_column(Float, default=0.60, nullable=False)
     mutation_total: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mutation_valid: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     mutation_killed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    mutation_kill_rate: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    mutation_survived: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mutation_invalid: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mutation_equivalent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mutation_timed_out: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mutation_infra_error: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mutation_unresolved: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mutation_kill_rate: Mapped[Optional[float]] = mapped_column(Float, default=None, nullable=True)
+    overall_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     rubric_scores_json: Mapped[dict[str, Any]] = mapped_column(
         JSONType, default=dict, nullable=False
     )
     diversity_cluster_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     similarity_max: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    selection_status: Mapped[str] = mapped_column(
+        String(32), default="pending", nullable=False
+    )
+    mutation_report_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    diversity_report_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    evidence_refs_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
     verdict: Mapped[str] = mapped_column(String(32), nullable=False)
     rationale: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
     harbor_task: Mapped["HarborTask"] = relationship(back_populates="quality_report")
+    mutation_report_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[mutation_report_artifact_id]
+    )
+    diversity_report_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[diversity_report_artifact_id]
+    )
 
 
 class Artifact(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -938,3 +979,68 @@ class LLMCallLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     raw_payload_artifact: Mapped[Optional["Artifact"]] = relationship(
         foreign_keys=[raw_payload_artifact_id]
     )
+
+
+class JobEvent(Base):
+    """Durable, ordered SSE event history backing Redis Pub/Sub and Last-Event-ID replay."""
+
+    __tablename__ = "job_events"
+    __table_args__ = (
+        Index("ix_job_events_job_id_id", "job_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPKType, primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    job_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    stage_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class EvidenceBundle(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Immutable versioned Phase 16 evidence export bundle for a validated GenerationJob."""
+
+    __tablename__ = "evidence_bundles"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('final', 'incomplete_diagnostic', 'blocked')",
+            name="ck_evidence_bundles_status",
+        ),
+        UniqueConstraint("job_id", "version", name="uq_evidence_bundle_job_version"),
+        Index("ix_evidence_bundles_job_id", "job_id"),
+    )
+
+    job_id: Mapped[str] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    export_profile: Mapped[str] = mapped_column(String(32), default="reviewer", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(16), default="1.0", nullable=False)
+    exporter_version: Mapped[str] = mapped_column(String(32), default="1.0.0", nullable=False)
+    base_commit: Mapped[str] = mapped_column(String(40), nullable=False)
+    selected_task_ids_json: Mapped[list[str]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+    bundle_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    job_evidence_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    validation_report_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    manifest_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    secret_scan_report_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
+    )
+    archive_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    archive_size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

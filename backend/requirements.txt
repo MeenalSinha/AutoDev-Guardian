@@ -39,8 +39,9 @@ tomli_w==1.2.0
 python-jose[cryptography]==3.3.0
 argon2-cffi==23.1.0
 
-# Structured logging
+# Structured logging & Prometheus metrics
 structlog==24.2.0
+prometheus-client==0.26.0
 
 # Real SAST (security agent)
 bandit>=1.8.3

@@ -144,35 +144,35 @@
 - **Security:** Runs Harbor with allowlisted env (`shell=False`, secrets stripped) inside dedicated `harbor-worker` connected to internal `harbor-docker-proxy`; strict ownership checks for container cleanup and API access.
 - **Completion Gate:** **PASSED** — Both `nop == 0.0` and `oracle == 1.0` empirically verified via live `harbor 0.25.0` CLI & Docker across all 5 Click `8.5.1` benchmark tasks; Stage 15 (`task_quality_assessment`) remains `BLOCKED`.
 
-### Phase 15 — Mutation Testing, Task Quality Assessment & Diversity Verification
+### Phase 15 — Mutation Testing, Task Quality Assessment & Diversity Verification **[COMPLETED]**
 - **Objective:** Prove generated feature tests catch deliberately broken implementations and verify 5-task diversity and quality (`REQ-03`, `REQ-15`).
-- **Scope:** `backend/services/mutation_tester.py`, `backend/services/quality_assessor.py`, `backend/services/diversity_verifier.py`.
-- **Tasks:** Apply deterministic AST mutations to `reference.patch` (invert conditionals, negate returns, alter constants, drop validations) and run tests in container to compute mutation kill rate; score spec clarity & realism; compute pairwise AST/file/behavioral overlap across candidate pool and select the optimal diverse set of 5 tasks.
-- **Dependencies:** Phases 14.
-- **Deliverables:** `MutationTester`, `QualityAssessor`, `DiversityVerifier`, `QualityReport` records.
-- **Testing:** Unit tests verifying weak/tautological tests fail mutation testing and duplicate tasks fail diversity verification.
-- **Security:** Mutations execute solely inside isolated `--network=none` containers.
-- **Completion Gate:** Selected 5 tasks achieve required mutation kill threshold and pass pairwise diversity checks.
+- **Scope:** `backend/services/quality/` (`mutation_operators.py`, `mutation_classifier.py`, `mutation_runner.py`, `mutation_tester.py`, `quality_rubric.py`, `quality_assessor.py`, `diversity_features.py`, `diversity_verifier.py`), `backend/worker/stage_handlers_phase15.py` (Stages 15–16), Alembic `0006_phases_15_17_quality_evidence.py`.
+- **Tasks:** Apply deterministic patch-scoped AST mutations to `reference.patch`, run per-mutant tests in isolated Docker containers, compute `KILLED / (KILLED + SURVIVED)` excluding infra/invalid (`NULL` on 0 denominator), score 7-dimension quality rubric with fail-closed overrides, and compute multi-modal pairwise diversity to select 5 distinct tasks.
+- **Dependencies:** Phase 14.
+- **Deliverables:** `MutationTester`, `QualityAssessor`, `DiversityVerifier`, extended `QualityReport` records, Stages 15–16 handlers, `PHASE_15_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase15_mutation_tester.py` (including real Docker strong vs weak tests), `test_phase15_quality_assessor.py`, `test_phase15_diversity_verifier.py`, `test_phase15_e2e_quality.py` (`8 + 6 passed`).
+- **Security:** Mutations execute solely inside isolated `--network=none` containers via `ExecutionRunner` and `PathManager`.
+- **Completion Gate:** **PASSED**.
 
-### Phase 16 — Evidence Bundling, Reporting & Reproducibility Audit Trail
+### Phase 16 — Evidence Bundling, Reporting & Reproducibility Audit Trail **[COMPLETED]**
 - **Objective:** Produce complete, tamper-evident validation evidence, technical documentation outputs, and exportable competition bundles (`REQ-15`, `REQ-16`).
-- **Scope:** `backend/services/evidence_reporter.py`, `backend/services/bundle_exporter.py`.
-- **Tasks:** Aggregate baseline results, candidate filtering/rejection logs, patch/test versions, Harbor `nop`/`oracle` `result.json` + `test-stdout.txt`, mutation reports, and LLM cost/model disclosures into reproducible ZIP/dataset exports with SHA-256 manifests.
+- **Scope:** `backend/services/evidence_reporter.py`, `backend/services/bundle_exporter.py`, `backend/services/secret_scanner.py`, `backend/worker/stage_handlers_phase16.py` (Stages 17–18), `EvidenceBundle` ORM/Alembic `0006`.
+- **Tasks:** Aggregate verified causal provenance into `JOB_EVIDENCE.json` + `VALIDATION_REPORT.md`; enforce copy-only secret scanning (`THR-06`); generate deterministic ZIPs with `SHA256SUMS.json`, profile visibility (`reviewer`/`public`/`internal`), and round-trip extraction/rehash verification.
 - **Dependencies:** Phases 14, 15.
-- **Deliverables:** `EvidenceReporter`, `BundleExporter`, machine-readable `JOB_EVIDENCE.json` + `VALIDATION_REPORT.md`.
-- **Testing:** Export roundtrip test verifying SHA-256 manifest matches every exported file and contains zero redacted secrets.
-- **Security:** Runs pre-export secret scanner (`THR-06`) and path-traversal-safe ZIP builder.
-- **Completion Gate:** One-click reproducible dataset + evidence archive passes integrity check.
+- **Deliverables:** `EvidenceReporter`, `BundleExporter`, `SecretScanner`, immutable `EvidenceBundle` rows, `PHASE_16_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase16_secret_scanner.py`, `test_phase16_evidence_reporter.py`, `test_phase16_bundle_exporter.py`, `test_phase16_e2e_export.py` (`5 passed`).
+- **Security:** Runs pre-export secret scanner (`THR-06`) and Zip-Slip/traversal-safe ZIP builder without mutating internal source artifacts.
+- **Completion Gate:** **PASSED**.
 
-### Phase 17 — RepoTask Forge API Surface & Real-Time Observability
+### Phase 17 — RepoTask Forge API Surface & Real-Time Observability **[COMPLETED]**
 - **Objective:** Expose clean, authenticated REST + SSE endpoints for RepoTask Forge workflows and Prometheus/health telemetry.
-- **Scope:** `backend/api/repo_routes.py`, `backend/api/job_routes.py`, `backend/api/task_routes.py`, `backend/api/health_routes.py`.
-- **Tasks:** Build authenticated endpoints for Repositories, Snapshots, Baseline triggers, Generation Jobs, SSE live stage/log streaming (via Redis Pub/Sub), Task inspection (spec/patch/tests), Harbor validation triggers, and Evidence bundle downloads; add readiness check verifying DB, Redis, Docker, and Harbor CLI.
+- **Scope:** `backend/api/repo_routes.py`, `job_routes.py`, `task_routes.py`, `event_routes.py`, `health_routes.py`, `metrics_routes.py`, `backend/api/schemas/phase17.py`, `backend/services/event_bus.py`, `backend/services/metrics.py`, `backend/main.py`.
+- **Tasks:** Build authenticated paginated endpoints for repository acquisition/snapshots, jobs, quality/diversity reports, Harbor validation dispatch, evidence ZIP export/download; implement durable `JobEvent` + Redis Pub/Sub SSE streaming (`Last-Event-ID`, query-token rejection, client cap); add `/health/{live,ready,infrastructure}` and low-cardinality Prometheus `/metrics`.
 - **Dependencies:** Phases 3, 4, 16.
-- **Deliverables:** Complete OpenAPI-documented REST + SSE API.
-- **Testing:** Full FastAPI `TestClient` + auth/RBAC/SSE integration suite.
-- **Security:** Rate-limited, schema-validated, ownership-enforced (`SEC-01`, `SEC-08`).
-- **Completion Gate:** All API integration tests pass with zero unauthenticated operational routes.
+- **Deliverables:** OpenAPI 3.x REST + SSE API, Prometheus instrumentation, `PHASE_17_COMPLETION_REPORT.md`.
+- **Testing:** `test_phase17_repo_api.py`, `test_phase17_job_api.py`, `test_phase17_task_api.py`, `test_phase17_sse.py`, `test_phase17_health.py`, `test_phase17_metrics.py`, `test_phase17_security.py`, `test_phase17_openapi.py` (`8 passed`).
+- **Security:** Rate-limited (`ACTIVE_RATE_LIMIT_SETTINGS`), schema-validated, ownership-enforced (`404` IDOR), Docker-isolated API, and query-string JWTs blocked (`401`).
+- **Completion Gate:** **PASSED**.
 
 ### Phase 18 — RepoTask Forge Frontend UI Redesign (React + Vite)
 - **Objective:** Redesign the React + Vite frontend for RepoTask Forge and establish real automated frontend testing.
