@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.artifacts import ArtifactStore
@@ -112,6 +114,23 @@ class PatchGenerator:
         )
         return int(max_ver or 0) + 1
 
+    def _create_patch_with_retry(self, db: Session, *, spec_id: str, **kwargs: Any) -> ReferencePatch:
+        for _ in range(5):
+            version = self._next_patch_version(db, spec_id)
+            try:
+                with db.begin_nested():
+                    return TaskRepository.create_reference_patch(
+                        db,
+                        spec_id=spec_id,
+                        version=version,
+                        **kwargs,
+                    )
+            except IntegrityError:
+                continue
+        raise PatchGenerationError(
+            f"Unable to allocate unique ReferencePatch version for spec '{spec_id}' after concurrent retries."
+        )
+
     def generate_for_specification(
         self,
         *,
@@ -134,6 +153,12 @@ class PatchGenerator:
             raise PatchGenerationError(
                 f"Specification '{spec.id}' must be passed and immutable_locked before patch generation."
             )
+        if str(spec.candidate_id) != str(candidate.id) or str(candidate.job_id) != str(job_id):
+            raise PatchGenerationError(
+                f"Specification '{spec.id}' does not match candidate '{candidate.id}' or job '{job_id}'."
+            )
+        if not re.fullmatch(r"[0-9a-f]{40}", str(base_commit or "").strip()):
+            raise PatchGenerationError(f"Invalid 40-character base_commit SHA: {base_commit!r}")
         if not spec.instruction_md_artifact_id:
             raise PatchGenerationError(
                 f"Specification '{spec.id}' has no stored instruction.md artifact."
@@ -298,11 +323,10 @@ class PatchGenerator:
                     "rationale": last_patch_payload.rationale,
                     "attempt_history": attempt_history,
                 }
-                return TaskRepository.create_reference_patch(
+                return self._create_patch_with_retry(
                     db,
                     spec_id=spec_id,
                     snapshot_id=snapshot_id,
-                    version=self._next_patch_version(db, spec_id),
                     base_commit=base_commit,
                     plan_artifact_id=plan_art_id,
                     patch_artifact_id=str(patch_art.id),
@@ -346,11 +370,10 @@ class PatchGenerator:
 
         # Persist failed ReferencePatch row for auditability before raising
         assert last_verification is not None
-        TaskRepository.create_reference_patch(
+        self._create_patch_with_retry(
             db,
             spec_id=spec_id,
             snapshot_id=snapshot_id,
-            version=self._next_patch_version(db, spec_id),
             base_commit=base_commit,
             plan_artifact_id=plan_art_id,
             patch_artifact_id=attempt_history[-1]["failed_patch_artifact_id"]

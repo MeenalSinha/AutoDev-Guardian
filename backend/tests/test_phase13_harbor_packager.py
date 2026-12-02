@@ -337,3 +337,115 @@ def test_visibility_checker_rejects_leaks(tmp_path: Path):
     (task_dir / "environment" / "Dockerfile").write_text("COPY solution/solve.sh /tmp\r\n", encoding="utf-8")
     errs = check_visibility_separation(task_dir)
     assert len(errs) >= 4
+
+
+def test_packager_audit_baseline_integrity_version_immutability_collisions_and_determinism(
+    tmp_path: Path, env_db
+):
+    cfg = env_db
+    repo_path, sha = _seed_clean_repo(tmp_path)
+
+    # 1. Strict task.toml metadata validation (no fabricated defaults)
+    with pytest.raises(HarborPackagingError):
+        build_task_toml(
+            task_slug="t",
+            title="t",
+            repo_slug="pallets/click",
+            base_commit="short",
+            license_spdx="BSD-3-Clause",
+            subsystem="mini",
+            settings=cfg,
+        )
+    with pytest.raises(HarborPackagingError):
+        build_task_toml(
+            task_slug="t",
+            title="t",
+            repo_slug="evil/repo",
+            base_commit="a" * 40,
+            license_spdx="BSD-3-Clause",
+            subsystem="mini",
+            settings=cfg,
+        )
+
+    diff_text = (
+        "diff --git a/src/mini/__init__.py b/src/mini/__init__.py\n"
+        "--- a/src/mini/__init__.py\n"
+        "+++ b/src/mini/__init__.py\n"
+        "@@ -1,2 +1,4 @@\n"
+        " def echo(val: str) -> str:\n"
+        "     return val\n"
+        "+def shout(val: str) -> str:\n"
+        "+    return val.upper()\n"
+    )
+    solve_sh = render_solve_sh(diff_text)
+    feature_test = "from mini import shout\n\ndef test_shout_basic():\n    assert shout('hi') == 'HI'\n"
+    test_sh = render_harbor_test_sh(
+        fail_to_pass=["tests/test_shout.py::test_shout_basic"],
+        pass_to_pass=["tests/test_basic.py::test_echo"],
+        feature_test_files=["tests/test_shout.py"],
+    )
+    instr_md = "# Add shout formatter\n\nImplement `shout(val: str) -> str`.\n"
+
+    with get_db() as db:
+        user = UserRepository.create(db, username="p13audit", hashed_password=hash_password("Pass123456!"), role="operator", email="p13audit@example.com")
+        repo_row = RepositoryRegistry.upsert_allowlisted(
+            db, slug="pallets/click", owner_name="pallets", repo_name="click",
+            remote_url="https://github.com/pallets/click.git", language="python",
+            package_manager="pip", test_runner="pytest", license_spdx="BSD-3-Clause",
+        )
+        project = ProjectRepository.create(db, owner_id=str(user.id), repository_id=str(repo_row.id), name="P13 Audit", target_task_count=5)
+        snap = SnapshotRepository.create(db, repository_id=str(repo_row.id), git_ref="main", commit_sha=sha, is_clean=True)
+        job = JobRepository.create(db, project_id=str(project.id), owner_id=str(user.id), snapshot_id=str(snap.id))
+        cand = TaskRepository.create_candidate(
+            db, job_id=str(job.id), snapshot_id=str(snap.id), title="Add shout formatter",
+            target_subsystem="mini", task_type="feature", proposal_summary="Add shout",
+            target_files_json=["src/mini/__init__.py"], novelty_status="verified_novel", rank_score=0.9,
+        )
+        store = ArtifactStore.from_settings(cfg)
+        instr_art = store.store_bytes(db, owner_id=str(user.id), artifact_type="feature_spec", logical_name="instruction.md", data=instr_md.encode("utf-8"), media_type="text/markdown", project_id=str(project.id), job_id=str(job.id))
+        spec = TaskRepository.create_specification(db, candidate_id=str(cand.id), version=1, instruction_md_artifact_id=str(instr_art.id), leakage_check_passed=True, lint_status="passed", immutable_locked=True, content_sha256="a" * 64)
+        patch_art = store.store_bytes(db, owner_id=str(user.id), artifact_type="reference_patch", logical_name="reference.patch", data=diff_text.encode("utf-8"), media_type="text/x-diff", project_id=str(project.id), job_id=str(job.id))
+        solve_art = store.store_bytes(db, owner_id=str(user.id), artifact_type="solve_script", logical_name="solve.sh", data=solve_sh.encode("utf-8"), media_type="text/x-shellscript", project_id=str(project.id), job_id=str(job.id))
+        patch = TaskRepository.create_reference_patch(db, spec_id=str(spec.id), snapshot_id=str(snap.id), base_commit=sha, patch_artifact_id=str(patch_art.id), solve_sh_artifact_id=str(solve_art.id), patch_sha256=hashlib.sha256(diff_text.encode("utf-8")).hexdigest(), files_changed_json=["src/mini/__init__.py"], lines_added=2, git_apply_clean=True, sast_passed=True, verification_status="passed")
+        tbundle_art = store.store_bytes(db, owner_id=str(user.id), artifact_type="test_suite", logical_name="bundle.json", data=json.dumps({"test_files": {"tests/test_shout.py": feature_test}}).encode("utf-8"), media_type="application/json", project_id=str(project.id), job_id=str(job.id))
+        tsh_art = store.store_bytes(db, owner_id=str(user.id), artifact_type="verifier_script", logical_name="test.sh", data=test_sh.encode("utf-8"), media_type="text/x-shellscript", project_id=str(project.id), job_id=str(job.id))
+        suite = TaskRepository.create_test_suite(db, patch_id=str(patch.id), fail_to_pass_json=["tests/test_shout.py::test_shout_basic"], pass_to_pass_json=["tests/test_basic.py::test_echo"], test_files_artifact_id=str(tbundle_art.id), test_sh_artifact_id=str(tsh_art.id), offline_policy_passed=True, differential_status="passed")
+
+        packager = HarborPackager(settings=cfg)
+        v1 = packager.package_task(
+            db=db, job_id=str(job.id), project_id=str(project.id), owner_id=str(user.id),
+            task_slug="task_001_shout", repo_path=repo_path, repo_slug="pallets/click",
+            license_spdx="BSD-3-Clause", base_commit=sha, candidate=cand, spec=spec, patch=patch, test_suite=suite,
+        )
+        v2 = packager.package_task(
+            db=db, job_id=str(job.id), project_id=str(project.id), owner_id=str(user.id),
+            task_slug="task_001_shout", repo_path=repo_path, repo_slug="pallets/click",
+            license_spdx="BSD-3-Clause", base_commit=sha, candidate=cand, spec=spec, patch=patch, test_suite=suite,
+        )
+        db.commit()
+
+        # 2. Version immutability & deterministic archive checksum
+        assert v1.task_version == 1 and v2.task_version == 2
+        assert Path(v1.package_dir).is_dir() and Path(v2.package_dir).is_dir()
+        assert v1.package_dir != v2.package_dir
+        assert v1.package_checksum_sha256 == v2.package_checksum_sha256
+
+        # 3. Baseline test collision rejected without deleting baseline test
+        collide_art = store.store_bytes(db, owner_id=str(user.id), artifact_type="test_suite", logical_name="collide.json", data=json.dumps({"test_files": {"tests/test_basic.py": feature_test}}).encode("utf-8"), media_type="application/json", project_id=str(project.id), job_id=str(job.id))
+        collide_suite = TaskRepository.create_test_suite(db, patch_id=str(patch.id), version=2, fail_to_pass_json=["tests/test_basic.py::test_shout_basic"], pass_to_pass_json=[], test_files_artifact_id=str(collide_art.id), test_sh_artifact_id=str(tsh_art.id), offline_policy_passed=True, differential_status="passed")
+        with pytest.raises(HarborPackagingError, match="collides"):
+            packager.package_task(
+                db=db, job_id=str(job.id), project_id=str(project.id), owner_id=str(user.id),
+                task_slug="task_001_collide", repo_path=repo_path, repo_slug="pallets/click",
+                license_spdx="BSD-3-Clause", base_commit=sha, candidate=cand, spec=spec, patch=patch, test_suite=collide_suite,
+            )
+
+        # 4. Dirty baseline checkout rejected
+        (repo_path / "untracked.txt").write_text("dirty\n", encoding="utf-8")
+        with pytest.raises(HarborPackagingError, match="dirty"):
+            packager.package_task(
+                db=db, job_id=str(job.id), project_id=str(project.id), owner_id=str(user.id),
+                task_slug="task_001_dirty", repo_path=repo_path, repo_slug="pallets/click",
+                license_spdx="BSD-3-Clause", base_commit=sha, candidate=cand, spec=spec, patch=patch, test_suite=suite,
+            )
+

@@ -66,15 +66,26 @@ def _is_tautological_test_body(body: list[ast.stmt]) -> bool:
         if isinstance(test_expr, ast.Constant) and bool(test_expr.value):
             return True
         if (
+            isinstance(test_expr, ast.UnaryOp)
+            and isinstance(test_expr.op, ast.Not)
+            and isinstance(test_expr.operand, ast.Constant)
+            and not bool(test_expr.operand.value)
+        ):
+            return True
+        if (
             isinstance(test_expr, ast.Compare)
             and len(test_expr.ops) == 1
-            and isinstance(test_expr.ops[0], ast.Eq)
             and isinstance(test_expr.left, ast.Constant)
             and len(test_expr.comparators) == 1
             and isinstance(test_expr.comparators[0], ast.Constant)
-            and test_expr.left.value == test_expr.comparators[0].value
         ):
-            return True
+            op = test_expr.ops[0]
+            left_v = test_expr.left.value
+            right_v = test_expr.comparators[0].value
+            if isinstance(op, (ast.Eq, ast.Is)) and left_v == right_v:
+                return True
+            if isinstance(op, (ast.NotEq, ast.IsNot)) and left_v != right_v:
+                return True
     return False
 
 
@@ -155,7 +166,20 @@ class ASTPolicyChecker:
                             line=node.lineno,
                         )
                     )
-            elif isinstance(node, ast.FunctionDef):
+                elif (
+                    cname == "getattr"
+                    and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and str(node.args[1].value) in {"eval", "exec", "__import__", "system", "popen", "Popen"}
+                ):
+                    violations.append(
+                        ASTPolicyViolation(
+                            code="forbidden_call",
+                            message=f"Forbidden dynamic attribute lookup '{node.args[1].value}' in {filename}.",
+                            line=node.lineno,
+                        )
+                    )
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 function_names.append(node.name)
                 if node.name.startswith("test_"):
                     test_functions.append(node.name)

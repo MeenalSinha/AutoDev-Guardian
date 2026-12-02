@@ -102,19 +102,20 @@ def validate_solve_sh(solve_sh_text: str, expected_patch_sha256: str) -> list[st
 def _validate_relpath(raw_path: str, *, forbidden_prefixes: list[str]) -> Optional[str]:
     if not raw_path or "\x00" in raw_path:
         return f"Empty or null-byte path rejected: {raw_path!r}"
-    if "\\" in raw_path or raw_path.startswith("/") or ":" in raw_path:
+    if "\\" in raw_path or raw_path.startswith("/") or "//" in raw_path or ":" in raw_path:
         return f"Unsafe non-POSIX or absolute diff path rejected: {raw_path!r}"
     pure = PurePosixPath(raw_path)
     if any(part in ("..", ".", "") for part in pure.parts):
         return f"Path traversal or malformed path rejected: {raw_path!r}"
     norm = pure.as_posix()
+    norm_low = norm.lower()
     for prefix in forbidden_prefixes:
-        clean_prefix = prefix.replace("\\", "/").lstrip("/")
+        clean_prefix = prefix.replace("\\", "/").lstrip("/").lower()
         if clean_prefix.endswith("/"):
-            if norm.startswith(clean_prefix) or norm == clean_prefix.rstrip("/"):
+            if norm_low.startswith(clean_prefix) or norm_low == clean_prefix.rstrip("/"):
                 return f"Patch modifies forbidden path '{norm}' (matches prefix '{clean_prefix}')."
         else:
-            if norm == clean_prefix or norm.startswith(f"{clean_prefix}/"):
+            if norm_low == clean_prefix or norm_low.startswith(f"{clean_prefix}/"):
                 return f"Patch modifies forbidden path '{norm}' (matches '{clean_prefix}')."
     return None
 
@@ -159,11 +160,21 @@ def parse_and_check_unified_diff(
             errors.append(f"Binary patch rejected at line {lineno}.")
             continue
 
+        if line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            errors.append(f"Rename/copy operation rejected at line {lineno}: {line}")
+            continue
+
+        if line.startswith("deleted file mode "):
+            errors.append(f"File deletion mode rejected at line {lineno}: {line}")
+            continue
+
         mode_match = _MODE_LINE_RE.match(line)
         if mode_match:
             mode_val = mode_match.group(1)
             if mode_val.startswith("120") or mode_val.startswith("160"):
                 errors.append(f"Symlink or gitlink mode '{mode_val}' rejected at line {lineno}.")
+            elif mode_val != "100644":
+                errors.append(f"Unexpected file mode '{mode_val}' (executable/special bit) rejected at line {lineno}.")
 
         header_match = _DIFF_HEADER_RE.match(line)
         if header_match:
@@ -173,7 +184,9 @@ def parse_and_check_unified_diff(
                 err = _validate_relpath(candidate_path, forbidden_prefixes=forbidden)
                 if err:
                     errors.append(err)
-            if right not in seen_files:
+            if right in seen_files:
+                errors.append(f"Duplicate diff entry for '{right}' rejected at line {lineno}.")
+            else:
                 seen_files.add(right)
                 files_changed.append(right)
             continue
@@ -284,6 +297,13 @@ class PatchVerifier:
             normalized_diff += "\n"
         patch_sha256 = hashlib.sha256(normalized_diff.encode("utf-8")).hexdigest()
 
+        if not re.fullmatch(r"[0-9a-f]{40}", str(base_commit or "").strip()):
+            return PatchVerificationResult(
+                passed=False,
+                patch_sha256=patch_sha256,
+                errors=[f"Invalid 40-character base_commit SHA: {base_commit!r}"],
+            )
+
         files_changed, lines_added, lines_removed, static_errors = parse_and_check_unified_diff(
             normalized_diff,
             settings=self.settings,
@@ -382,6 +402,11 @@ class PatchVerifier:
                     rel_item = line[3:].strip().strip('"').replace("\\", "/")
                     if rel_item:
                         actual_paths.add(rel_item)
+            expected_set = set(files_changed)
+            if actual_paths != expected_set:
+                errors.append(
+                    f"Post-apply working tree mismatch: expected {sorted(expected_set)}, got {sorted(actual_paths)}."
+                )
 
             # Check AST offline/security policy on all changed Python files
             sast_ok = True
