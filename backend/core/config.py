@@ -1492,6 +1492,114 @@ class Settings(BaseSettings):
         le=20,
     )
 
+    # ── Phase 14: Harbor NOP & ORACLE Validation Engine ─────────────────────
+    harbor_validation_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_VALIDATION_ENABLED", "HARBOR_VALIDATION_ENABLED"
+        ),
+    )
+    harbor_validation_output_root: Optional[Path] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_VALIDATION_OUTPUT_ROOT", "HARBOR_VALIDATION_OUTPUT_ROOT"
+        ),
+    )
+    harbor_nop_timeout_sec: int = Field(
+        default=900,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_NOP_TIMEOUT_SEC", "HARBOR_NOP_TIMEOUT_SEC"
+        ),
+        ge=30,
+        le=7200,
+    )
+    harbor_oracle_timeout_sec: int = Field(
+        default=900,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_ORACLE_TIMEOUT_SEC", "HARBOR_ORACLE_TIMEOUT_SEC"
+        ),
+        ge=30,
+        le=7200,
+    )
+    harbor_validation_max_concurrency: int = Field(
+        default=1,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_VALIDATION_MAX_CONCURRENCY", "HARBOR_VALIDATION_MAX_CONCURRENCY"
+        ),
+        ge=1,
+        le=8,
+    )
+    harbor_validation_retry_limit: int = Field(
+        default=1,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_VALIDATION_RETRY_LIMIT", "HARBOR_VALIDATION_RETRY_LIMIT"
+        ),
+        ge=0,
+        le=5,
+    )
+    harbor_oracle_max_repair_attempts: int = Field(
+        default=2,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_ORACLE_MAX_REPAIR_ATTEMPTS", "HARBOR_ORACLE_MAX_REPAIR_ATTEMPTS"
+        ),
+        ge=0,
+        le=5,
+    )
+    harbor_cleanup_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_CLEANUP_ENABLED", "HARBOR_CLEANUP_ENABLED"
+        ),
+    )
+    harbor_cleanup_graceful_timeout_sec: int = Field(
+        default=15,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_CLEANUP_GRACEFUL_TIMEOUT_SEC", "HARBOR_CLEANUP_GRACEFUL_TIMEOUT_SEC"
+        ),
+        ge=1,
+        le=120,
+    )
+    harbor_cleanup_force_timeout_sec: int = Field(
+        default=10,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_CLEANUP_FORCE_TIMEOUT_SEC", "HARBOR_CLEANUP_FORCE_TIMEOUT_SEC"
+        ),
+        ge=1,
+        le=60,
+    )
+    harbor_cleanup_retry_limit: int = Field(
+        default=2,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_CLEANUP_RETRY_LIMIT", "HARBOR_CLEANUP_RETRY_LIMIT"
+        ),
+        ge=0,
+        le=5,
+    )
+    harbor_max_log_bytes: int = Field(
+        default=2_097_152,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_MAX_LOG_BYTES", "HARBOR_MAX_LOG_BYTES"
+        ),
+        ge=4096,
+        le=52_428_800,
+    )
+    harbor_max_result_json_bytes: int = Field(
+        default=1_048_576,
+        validation_alias=AliasChoices(
+            "RTF_HARBOR_MAX_RESULT_JSON_BYTES", "HARBOR_MAX_RESULT_JSON_BYTES"
+        ),
+        ge=4096,
+        le=20_971_520,
+    )
+    celery_validation_queue: str = Field(
+        default="repotask.validation",
+        validation_alias=AliasChoices(
+            "RTF_CELERY_VALIDATION_QUEUE", "CELERY_VALIDATION_QUEUE"
+        ),
+        min_length=1,
+        max_length=64,
+    )
+
     # ── Runtime Metadata (non-secret) ─────────────────────────────────────────
     loaded_env_file: Optional[Path] = None
 
@@ -1532,6 +1640,7 @@ class Settings(BaseSettings):
         "celery_broker_url",
         "celery_result_backend",
         "harbor_output_root",
+        "harbor_validation_output_root",
         mode="before",
     )
     @classmethod
@@ -1570,6 +1679,11 @@ class Settings(BaseSettings):
         else:
             self.harbor_output_root = self.harbor_output_root.expanduser().resolve(strict=False)
 
+        if self.harbor_validation_output_root is None:
+            self.harbor_validation_output_root = (resolved_data / "harbor_validations").resolve(strict=False)
+        else:
+            self.harbor_validation_output_root = self.harbor_validation_output_root.expanduser().resolve(strict=False)
+
         # Reject root filesystem paths like "/" or "C:\\"
         for label, path in (
             ("data_root", self.data_root),
@@ -1578,6 +1692,7 @@ class Settings(BaseSettings):
             ("temp_root", self.temp_root),
             ("repo_storage_root", self.repo_storage_root),
             ("harbor_output_root", self.harbor_output_root),
+            ("harbor_validation_output_root", self.harbor_validation_output_root),
         ):
             if path == Path(path.anchor):
                 raise ValueError(f"{label} cannot point to filesystem root '{path}'.")

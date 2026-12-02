@@ -114,6 +114,31 @@ services:
       - runner_control
     restart: unless-stopped
 
+  harbor-docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      POST: 1
+      DELETE: 1
+      INFO: 1
+      PING: 1
+      EXEC: 1
+      VOLUMES: 1
+      NETWORKS: 1
+      BUILD: 1
+      SWARM: 0
+      AUTH: 0
+      SECRETS: 0
+      NODES: 0
+      SERVICES: 0
+      TASKS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - harbor_control
+    restart: unless-stopped
+
   worker:
     build:
       context: ./backend
@@ -150,6 +175,49 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
       DATA_ROOT: /app/var
       RTF_DOCKER_ENDPOINT: ${RTF_DOCKER_ENDPOINT:-tcp://docker-proxy:2375}
+      RTF_REPO_ALLOWLIST_PATH: /config/repositories.yaml
+      LOG_FORMAT: ${LOG_FORMAT:-console}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -m celery -A worker.celery_app:celery_app inspect ping -d celery@$$HOSTNAME --timeout=5"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  harbor-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: >
+      python -m celery -A worker.celery_app:celery_app worker
+      --loglevel=INFO
+      --queues=${CELERY_VALIDATION_QUEUE:-repotask.validation}
+      --concurrency=${HARBOR_VALIDATION_MAX_CONCURRENCY:-1}
+    volumes:
+      - backend_data:/app/var
+      - ./config:/config:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      harbor-docker-proxy:
+        condition: service_started
+    networks:
+      - default
+      - harbor_control
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DEMO_MODE: false
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://repotask:${POSTGRES_PASSWORD}@postgres:5432/repotask_forge}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379/0}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+      DATA_ROOT: /app/var
+      RTF_DOCKER_ENDPOINT: ${RTF_HARBOR_DOCKER_ENDPOINT:-tcp://harbor-docker-proxy:2375}
       RTF_REPO_ALLOWLIST_PATH: /config/repositories.yaml
       LOG_FORMAT: ${LOG_FORMAT:-console}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -218,4 +286,6 @@ networks:
   default:
     name: autodev-net
   runner_control:
+    internal: true
+  harbor_control:
     internal: true

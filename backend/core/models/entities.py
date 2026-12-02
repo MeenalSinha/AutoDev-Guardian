@@ -557,23 +557,47 @@ class ValidationRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("mode IN ('nop', 'oracle', 'mutation')", name="ck_validation_mode"),
         CheckConstraint("status IN ('passed', 'failed', 'crashed')", name="ck_validation_status"),
         Index("ix_validation_runs_task_id", "harbor_task_id"),
+        Index("ix_validation_runs_job_id", "job_id"),
     )
 
     harbor_task_id: Mapped[str] = mapped_column(
         UUIDStrType, ForeignKey("harbor_tasks.id", ondelete="CASCADE"), nullable=False
     )
+    job_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("generation_jobs.id", ondelete="CASCADE"), nullable=True
+    )
     mode: Mapped[str] = mapped_column(String(32), nullable=False)
     harbor_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    harbor_run_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    harbor_trial_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    attempt_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     cli_command: Mapped[str] = mapped_column(String(512), nullable=False)
+    exit_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     reward: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     exception_type: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    cleanup_status: Mapped[str] = mapped_column(
+        String(32), default="CLEANUP_PENDING", nullable=False
+    )
+    container_ids_json: Mapped[list[str]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+    output_dir: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     duration_sec: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     result_json_artifact_id: Mapped[Optional[str]] = mapped_column(
         UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
     )
     stdout_artifact_id: Mapped[Optional[str]] = mapped_column(
         UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    stderr_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    test_stdout_artifact_id: Mapped[Optional[str]] = mapped_column(
+        UUIDStrType, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    validation_metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONType, default=dict, nullable=False
     )
     executed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -585,6 +609,12 @@ class ValidationRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     stdout_artifact: Mapped[Optional["Artifact"]] = relationship(
         foreign_keys=[stdout_artifact_id]
+    )
+    stderr_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[stderr_artifact_id]
+    )
+    test_stdout_artifact: Mapped[Optional["Artifact"]] = relationship(
+        foreign_keys=[test_stdout_artifact_id]
     )
 
 

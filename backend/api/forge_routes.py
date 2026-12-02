@@ -31,6 +31,7 @@ from core.config import Settings, get_settings
 from core.database import get_db_session
 from core.models import ARTIFACT_TYPES, USER_ROLES, User
 from core.path_manager import PathSecurityError
+from core.redaction import redact_string
 from core.repo_allowlist import (
     AllowlistError,
     get_repository_allowlist,
@@ -1302,3 +1303,193 @@ def get_job_harbor_task(
     if task is None:
         raise HTTPException(status_code=404, detail="Harbor task not found.")
     return _serialize_harbor_task(task)
+
+
+def _serialize_validation_run(v) -> dict[str, Any]:
+    meta = dict(v.validation_metadata_json or {})
+    meta.pop("host_env", None)
+    return {
+        "id": str(v.id),
+        "harbor_task_id": str(v.harbor_task_id),
+        "job_id": str(v.job_id) if v.job_id else None,
+        "mode": v.mode,
+        "harbor_version": v.harbor_version,
+        "harbor_run_id": v.harbor_run_id,
+        "harbor_trial_id": v.harbor_trial_id,
+        "attempt_number": int(v.attempt_number or 1),
+        "cli_command": redact_string(v.cli_command or ""),
+        "exit_code": v.exit_code,
+        "status": v.status,
+        "reward": v.reward,
+        "exception_type": v.exception_type,
+        "cleanup_status": v.cleanup_status,
+        "container_ids": list(v.container_ids_json or []),
+        "duration_sec": float(v.duration_sec or 0.0),
+        "result_json_artifact_id": str(v.result_json_artifact_id) if v.result_json_artifact_id else None,
+        "stdout_artifact_id": str(v.stdout_artifact_id) if v.stdout_artifact_id else None,
+        "stderr_artifact_id": str(v.stderr_artifact_id) if v.stderr_artifact_id else None,
+        "test_stdout_artifact_id": str(v.test_stdout_artifact_id) if v.test_stdout_artifact_id else None,
+        "validation_metadata": meta,
+        "executed_at": v.executed_at.isoformat() if v.executed_at else None,
+    }
+
+
+def _read_bounded_artifact_preview(
+    db: Session,
+    store: ArtifactStore,
+    artifact_id: Optional[str],
+    *,
+    current_user: UserPublic,
+    max_bytes: int = 8192,
+) -> Optional[dict[str, Any]]:
+    if not artifact_id:
+        return None
+    try:
+        art, raw = store.retrieve_bytes(
+            db,
+            str(artifact_id),
+            actor_user_id=current_user.id,
+            is_admin=(current_user.role == "admin"),
+        )
+    except ArtifactError:
+        return None
+    truncated = len(raw) > max_bytes
+    text = redact_string(raw[:max_bytes].decode("utf-8", errors="replace"))
+    return {
+        "artifact_id": str(art.id),
+        "sha256": art.sha256,
+        "size_bytes": len(raw),
+        "truncated": truncated,
+        "preview": text,
+    }
+
+
+@forge_router.get("/jobs/{job_id}/harbor-tasks/{task_id}/validations")
+def list_harbor_task_validations(
+    job_id: str,
+    task_id: str,
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    ht = authorize_harbor_task(db, job_id=job_id, task_id=task_id, actor=current_user, request=request)
+    runs = TaskRepository.list_validation_runs_for_task(db, str(ht.id))
+    total = len(runs)
+    sliced = runs[offset : offset + limit]
+    return {
+        "job_id": job_id,
+        "harbor_task_id": str(ht.id),
+        "task_slug": ht.task_slug,
+        "task_version": ht.task_version,
+        "count": len(sliced),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "validations": [_serialize_validation_run(r) for r in sliced],
+    }
+
+
+@forge_router.get("/jobs/{job_id}/harbor-tasks/{task_id}/validations/{validation_id}")
+def get_harbor_task_validation_detail(
+    job_id: str,
+    task_id: str,
+    validation_id: str,
+    request: Request,
+    include_logs: bool = Query(default=True),
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    ht = authorize_harbor_task(db, job_id=job_id, task_id=task_id, actor=current_user, request=request)
+    vrun = TaskRepository.get_validation_run(db, validation_id)
+    if vrun is None or str(vrun.harbor_task_id) != str(ht.id):
+        raise HTTPException(status_code=404, detail="Validation run not found.")
+
+    data = _serialize_validation_run(vrun)
+    if include_logs:
+        store = ArtifactStore.from_settings(get_settings())
+        data["logs"] = {
+            "cli_stdout": _read_bounded_artifact_preview(
+                db, store, vrun.stdout_artifact_id, current_user=current_user
+            ),
+            "cli_stderr": _read_bounded_artifact_preview(
+                db, store, vrun.stderr_artifact_id, current_user=current_user
+            ),
+            "result_json": _read_bounded_artifact_preview(
+                db, store, vrun.result_json_artifact_id, current_user=current_user
+            ),
+            "test_stdout": _read_bounded_artifact_preview(
+                db, store, vrun.test_stdout_artifact_id, current_user=current_user
+            ),
+        }
+    return data
+
+
+@forge_router.get("/jobs/{job_id}/validation-summary")
+def get_job_validation_summary(
+    job_id: str,
+    request: Request,
+    current_user: UserPublic = Depends(require_active_user),
+    db: Session = Depends(get_db_session),
+):
+    authorize_job(db, job_id=job_id, actor=current_user, request=request)
+    tasks = TaskRepository.list_harbor_tasks_for_job(db, job_id)
+    latest_by_slug: dict[str, Any] = {}
+    for t in tasks:
+        if t.task_slug not in latest_by_slug:
+            latest_by_slug[t.task_slug] = t
+
+    runs = TaskRepository.list_validation_runs_for_job(db, job_id)
+    runs_by_task: dict[str, list[Any]] = {}
+    for r in runs:
+        runs_by_task.setdefault(str(r.harbor_task_id), []).append(r)
+
+    task_summaries: list[dict[str, Any]] = []
+    nop_passed = 0
+    oracle_passed = 0
+    crashed = 0
+    cleanup_pending_or_failed = 0
+
+    for slug in sorted(latest_by_slug):
+        ht = latest_by_slug[slug]
+        truns = runs_by_task.get(str(ht.id), [])
+        latest_nop = next((r for r in reversed(truns) if r.mode == "nop"), None)
+        latest_oracle = next((r for r in reversed(truns) if r.mode == "oracle"), None)
+        nop_ok = bool(latest_nop and latest_nop.status == "passed" and latest_nop.reward == 0.0)
+        oracle_ok = bool(
+            latest_oracle and latest_oracle.status == "passed" and latest_oracle.reward == 1.0
+        )
+        if nop_ok:
+            nop_passed += 1
+        if oracle_ok:
+            oracle_passed += 1
+        if (latest_nop and latest_nop.status == "crashed") or (
+            latest_oracle and latest_oracle.status == "crashed"
+        ):
+            crashed += 1
+        for r in truns:
+            if r.cleanup_status not in ("CLEANED", "ALREADY_REMOVED"):
+                cleanup_pending_or_failed += 1
+        task_summaries.append(
+            {
+                "harbor_task_id": str(ht.id),
+                "task_slug": ht.task_slug,
+                "task_version": ht.task_version,
+                "nop": _serialize_validation_run(latest_nop) if latest_nop else None,
+                "oracle": _serialize_validation_run(latest_oracle) if latest_oracle else None,
+                "validated": nop_ok and oracle_ok,
+            }
+        )
+
+    return {
+        "job_id": job_id,
+        "latest_task_count": len(latest_by_slug),
+        "total_harbor_task_versions": len(tasks),
+        "total_validation_runs": len(runs),
+        "nop_passed_count": nop_passed,
+        "oracle_passed_count": oracle_passed,
+        "crashed_count": crashed,
+        "cleanup_pending_or_failed_count": cleanup_pending_or_failed,
+        "tasks": task_summaries,
+    }

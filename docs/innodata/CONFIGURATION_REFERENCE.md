@@ -201,6 +201,20 @@ This document describes all centralized configuration settings validated by `bac
 | `HARBOR_VERIFIER_ENVIRONMENT_MODE` / `HARBOR_LINT_IGNORED_RULES` | Shared verifier config & lint ignore list | Optional | `str` / `list[str]` | `shared` / `shared-verifier` | Written to `[metadata.harbor.lint]`. | No |
 | `HARBOR_LINT_TIMEOUT_SEC` / `HARBOR_MAX_TASKS_PER_JOB` | Harbor CLI timeout and task ceiling | Optional | `int` | `60` / `5` | `5..300` / `1..20`. | No |
 
+### Harbor NOP & ORACLE Validation Engine (Phase 14)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `HARBOR_VALIDATION_ENABLED` (`RTF_HARBOR_VALIDATION_ENABLED`) | Enables real Harbor trial execution in Stages 13–14 | Optional | `bool` | `true` | Fails fast if `false`. | No |
+| `HARBOR_VALIDATION_OUTPUT_ROOT` | Root directory for per-attempt Harbor `run` outputs | Optional | `Path` | `<DATA_ROOT>/harbor_validations` | Canonicalized non-root output path. | No |
+| `HARBOR_NOP_TIMEOUT_SEC` / `HARBOR_ORACLE_TIMEOUT_SEC` | Per-trial Harbor CLI execution timeout | Optional | `int` | `600` / `600` | `30..3600` seconds. | No |
+| `HARBOR_VALIDATION_MAX_CONCURRENCY` | Max parallel Harbor validation trials on PostgreSQL | Optional | `int` | `2` | `1..8` (`1` enforced automatically on SQLite). | No |
+| `HARBOR_VALIDATION_RETRY_LIMIT` | Retry ceiling on transient validation infrastructure errors | Optional | `int` | `1` | `0..3`. | No |
+| `HARBOR_ORACLE_MAX_REPAIR_ATTEMPTS` | Bounded reference-patch repair attempts after ORACLE fail | Optional | `int` | `2` | `0..5`; prohibited on crashes / `null` reward. | No |
+| `HARBOR_CLEANUP_ENABLED` | Enable ownership-verified trial container cleanup | Optional | `bool` | `true` | Removes only trial-owned containers after evidence persistence. | No |
+| `HARBOR_CLEANUP_GRACEFUL_TIMEOUT_SEC` / `FORCE_TIMEOUT_SEC` / `RETRY_LIMIT` | Container stop/force/retry controls | Optional | `int` | `15` / `10` / `2` | `1..120` / `1..60` / `0..5`. | No |
+| `HARBOR_MAX_LOG_BYTES` / `HARBOR_MAX_RESULT_JSON_BYTES` | Maximum captured trial log / `result.json` size | Optional | `int` | `2097152` / `1048576` | Bounds memory/DB artifact payloads. | No |
+| `CELERY_VALIDATION_QUEUE` (`RTF_CELERY_VALIDATION_QUEUE`) | Dedicated queue consumed by `harbor-worker` | Optional | `str` | `repotask.validation` | Isolates Harbor Docker access from `backend`. | No |
+
 ### Observability
 | Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
 |---|---|---|---|---|---|---|

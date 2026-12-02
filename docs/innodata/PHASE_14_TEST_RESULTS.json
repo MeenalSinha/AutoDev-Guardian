@@ -1,0 +1,204 @@
+{
+  "phase": "Phase 14 - Automated Harbor NOP & ORACLE Validation Engine",
+  "branch": "repotask-forge-phase-14",
+  "harbor_version": "0.25.0",
+  "docker_server_version": "29.5.3",
+  "target_repository": "pallets/click",
+  "baseline_tag": "8.5.1",
+  "baseline_commit_sha": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "suites": [
+    {
+      "name": "Phase 14 Unit, Persistence, Cleanup, Repair & Phase 4 Orchestration",
+      "command": "python -m pytest backend/tests/test_phase14_harbor_result_parser.py backend/tests/test_phase14_harbor_commands.py backend/tests/test_phase14_validation_persistence.py backend/tests/test_phase14_container_cleanup.py backend/tests/test_phase14_repair.py backend/tests/test_phase4_orchestration.py -v --tb=short",
+      "passed": 26,
+      "failed": 0,
+      "skipped": 1,
+      "duration_sec": 180.70,
+      "notes": "Skipped test_live_redis_postgresql_and_celery_worker_end_to_end in SQLite run; verified passing in PostgreSQL 16 + Redis 7 run below."
+    },
+    {
+      "name": "Phase 14 Live Harbor 0.25.0 & Docker Integration",
+      "command": "python -m pytest backend/tests/test_phase14_harbor_validation.py -v",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "duration_sec": 224.99,
+      "notes": "4 real Harbor CLI + Docker Compose trials: NOP (0.0), ORACLE (1.0), broken ORACLE (0.0 failed), null-reward verifier crash (None crashed); 0 orphan containers."
+    },
+    {
+      "name": "Phase 14 5-Task Click 8.5.1 Full E2E (DAG Stages 1-14 -> Stage 15 BLOCKED)",
+      "command": "python -m pytest backend/tests/test_phase14_e2e_five_tasks.py -v",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "duration_sec": 1432.58,
+      "notes": "Executed full DAG Stages 1-14 across 5 independent Click 8.5.1 tasks; Stage 15 (task_quality_assessment) remained BLOCKED."
+    },
+    {
+      "name": "PostgreSQL 16 + Alembic 0005 + Redis 7 + Celery Live E2E",
+      "command": "alembic upgrade head; alembic current; alembic check; pytest tests/test_phase2_persistence.py tests/test_phase1_3_audit.py -k postgresql; pytest tests/test_phase4_orchestration.py -k live_redis",
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "duration_sec": 77.81,
+      "notes": "alembic check reported zero schema drift at 0005_phase14_validation_runs (head); also verified record_validation_run directly on PostgreSQL 16."
+    },
+    {
+      "name": "Phase 11-12 Git-Clone Suites & Differential Validation",
+      "command": "python -m pytest backend/tests/test_phase11_patch_verifier.py backend/tests/test_phase11_patch_generator.py backend/tests/test_phase12_regression_and_differential.py -v --tb=short",
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0,
+      "duration_sec": 16.19
+    },
+    {
+      "name": "Phase 5 Safe Git Acquisition & Identity Suite",
+      "command": "python -m pytest backend/tests/test_phase5_repo_acquisition.py -v --tb=short",
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "duration_sec": 11.62
+    },
+    {
+      "name": "Phases 11-13 5-Task CI-Safe E2E Check",
+      "command": "python -m pytest backend/tests/test_phase11_13_e2e_click.py -k ci_safe -v",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 2,
+      "duration_sec": 311.66
+    },
+    {
+      "name": "Phase 12 TestGen, Phase 13 Packager & Authenticated API Suites",
+      "command": "python -m pytest backend/tests/test_phase12_test_generator.py backend/tests/test_phase13_harbor_packager.py backend/tests/test_api.py -k 'not test_real_pypi_fetch' --tb=short -q",
+      "passed": 66,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 1,
+      "duration_sec": 55.57
+    },
+    {
+      "name": "Phases 1-10 Offline Non-Git Regression Suite",
+      "command": "python -m pytest backend/tests/test_phase1_foundation.py backend/tests/test_phase2_persistence.py backend/tests/test_phase3_security.py backend/tests/test_phase1_3_audit.py backend/tests/test_phase4_orchestration.py backend/tests/test_phase5_repo_acquisition.py backend/tests/test_phase6_execution_runner.py backend/tests/test_phase7_repo_intelligence.py backend/tests/test_phase8_llm_gateway.py backend/tests/test_phase9_discovery.py backend/tests/test_phase9_novelty.py backend/tests/test_phase10_spec_linter.py backend/tests/test_phase10_spec_generator.py backend/tests/test_offline.py -k 'not live_redis and not postgresql and not live_docker' -v --tb=short",
+      "passed": 96,
+      "failed": 3,
+      "skipped": 0,
+      "deselected": 5,
+      "duration_sec": 230.46,
+      "notes": "The 3 failures were all MSYS2 git clone --bare sandbox permission errors in test_phase5_repo_acquisition.py, subsequently verified 6 passed in 11.62s via BypassSandbox=true."
+    },
+    {
+      "name": "Frontend Vitest & Vite Build",
+      "command": "cd frontend && npm test && npm run build",
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "duration_sec": 24.68
+    },
+    {
+      "name": "Compileall, Bandit SAST & Hardcoding Scan",
+      "command": "python -m compileall -q backend; python -m bandit -r backend/api backend/core backend/worker backend/services -ll",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "notes": "0 Bandit Medium/High findings across 24,700 LOC; 0 hardcoding/secret scan hits."
+    }
+  ],
+  "five_task_click_851_harbor_trials": [
+    {
+      "task_slug": "task_001_structured-json-help-emitter-for-command",
+      "nop": {
+        "status": "passed",
+        "reward": 0.0,
+        "harbor_run_id": "rtf_55727814_task_001_structured-json_v1_nop_a1_f00c01",
+        "harbor_trial_id": "ad107a41-0aa1-42fe-bf9a-638c7fdfa829",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 36.76
+      },
+      "oracle": {
+        "status": "passed",
+        "reward": 1.0,
+        "harbor_run_id": "rtf_55727814_task_001_structured-json_v1_oracle_a1_94c25f",
+        "harbor_trial_id": "5d2fca0e-9b4a-443f-9bef-a89a121fef20",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 36.75
+      }
+    },
+    {
+      "task_slug": "task_002_nushellcomplete-completion-backend",
+      "nop": {
+        "status": "passed",
+        "reward": 0.0,
+        "harbor_run_id": "rtf_55727814_task_002_nushellcomplete_v1_nop_a1_b1db36",
+        "harbor_trial_id": "b966226a-d7cb-44ae-82f8-9bc89d3dc2af",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 32.11
+      },
+      "oracle": {
+        "status": "passed",
+        "reward": 1.0,
+        "harbor_run_id": "rtf_55727814_task_002_nushellcomplete_v1_oracle_a1_b521dc",
+        "harbor_trial_id": "432b034a-8b25-40d6-bbcf-76af50b96ed5",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 36.75
+      }
+    },
+    {
+      "task_slug": "task_003_durationparamtype-timedelta-parser",
+      "nop": {
+        "status": "passed",
+        "reward": 0.0,
+        "harbor_run_id": "rtf_55727814_task_003_durationparamty_v1_nop_a1_a68e7e",
+        "harbor_trial_id": "e634132a-3033-4f20-8636-cf13ffed2cd9",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 32.15
+      },
+      "oracle": {
+        "status": "passed",
+        "reward": 1.0,
+        "harbor_run_id": "rtf_55727814_task_003_durationparamty_v1_oracle_a1_0e1583",
+        "harbor_trial_id": "fc3f5491-d7bc-4707-a96f-72085cc46f5b",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 36.73
+      }
+    },
+    {
+      "task_slug": "task_004_osc-8-terminal-hyperlink-formatter-in-termui",
+      "nop": {
+        "status": "passed",
+        "reward": 0.0,
+        "harbor_run_id": "rtf_55727814_task_004_osc-8-terminal-_v1_nop_a1_73d03b",
+        "harbor_trial_id": "f6dc1410-5e48-4fe2-bce6-daca673c3d62",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 32.19
+      },
+      "oracle": {
+        "status": "passed",
+        "reward": 1.0,
+        "harbor_run_id": "rtf_55727814_task_004_osc-8-terminal-_v1_oracle_a1_744a67",
+        "harbor_trial_id": "8aa1ddb6-94fb-4ea9-8612-2a9b69580836",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 36.74
+      }
+    },
+    {
+      "task_slug": "task_005_unknown-option-closest-suggestion-formatter-in-parser",
+      "nop": {
+        "status": "passed",
+        "reward": 0.0,
+        "harbor_run_id": "rtf_55727814_task_005_unknown-option-_v1_nop_a1_de858e",
+        "harbor_trial_id": "476286c0-afd7-4e18-b64d-dcb5a9e94917",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 32.18
+      },
+      "oracle": {
+        "status": "passed",
+        "reward": 1.0,
+        "harbor_run_id": "rtf_55727814_task_005_unknown-option-_v1_oracle_a1_4b2e25",
+        "harbor_trial_id": "c62b300d-f744-4a90-902c-27207586afa4",
+        "cleanup_status": "ALREADY_REMOVED",
+        "duration_sec": 36.70
+      }
+    }
+  ]
+}

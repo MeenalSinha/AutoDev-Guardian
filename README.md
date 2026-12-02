@@ -1,12 +1,12 @@
 # RepoTask Forge (formerly AutoDev-Guardian)
 
-> Automated, repository-aware coding benchmark and Harbor `0.25.x` task-generation platform — Phases 1–13 foundation, distributed worker orchestration, repository acquisition, isolated Docker execution, repository intelligence, AI gateway, autonomous feature discovery, novelty verification, anti-leakage specification generation, reference patch generation/verification, differential feature & regression test generation, and Harbor `0.25.0` task packaging implemented and verified.
+> Automated, repository-aware coding benchmark and Harbor `0.25.x` task-generation platform — Phases 1–14 foundation, distributed worker orchestration, repository acquisition, isolated Docker execution, repository intelligence, AI gateway, autonomous feature discovery, novelty verification, anti-leakage specification generation, reference patch generation/verification, differential feature & regression test generation, Harbor `0.25.0` task packaging, and automated Harbor NOP & ORACLE validation implemented and verified.
 
 RepoTask Forge transforms an officially allowlisted target repository (`pallets/click`, `colinhacks/zod`, or `open-source-parsers/jsoncpp`) into five substantively different feature-development benchmark tasks without mutating or conflating the target benchmark repository with the Forge application codebase.
 
 ---
 
-## Current Implementation Status (Phases 0–13 Complete)
+## Current Implementation Status (Phases 0–14 Complete)
 
 - **Phase 0 — Verification & Baseline Selection:**
   - Verified benchmark baseline: `pallets/click` tag `8.5.1`, commit SHA `cf19179e8e2fd54c601378cec9e0d21bb12b6fb1` (recorded in [`docs/innodata/BASELINE_METADATA.json`](docs/innodata/BASELINE_METADATA.json)).
@@ -44,7 +44,9 @@ RepoTask Forge transforms an officially allowlisted target repository (`pallets/
   - Spec-only `TestGenerator` (`backend/services/test_generator.py`), Phase 7 impact-ranked `RegressionSelector` (`backend/services/regression_selector.py`), offline LF `tests/test.sh` reward script, and `DifferentialValidator` (`backend/services/differential_validator.py`) proving `NOP=0` (baseline feature fail & regression pass) and `ORACLE=1` (patched full pass) inside isolated Docker containers.
 - **Phase 13 — Harbor `0.25.x` Task Packager & Lint Gate (Stage 12):**
   - `HarborPackager` (`backend/services/harbor_packager.py`) atomically emitting Harbor `0.25.0` schema `1.4` directories (`instruction.md`, `tomli_w` `task.toml`, digest-pinned non-root `environment/Dockerfile`, `solution/`, `tests/`), deterministic `.tar.gz` SHA-256 manifests, visibility separation checks, and live `harbor lint --json` + `Task.is_valid_dir()` validation.
-- **Phases 14–19:** Live Harbor `nop`/`oracle` runner orchestration, mutation testing, pairwise diversity gating, evidence bundle export, frontend redesign, and final competition submission remain scheduled (`BLOCKED` honestly at Stage 13 `nop_validation`).
+- **Phase 14 — Automated Harbor NOP & ORACLE Validation Engine (Stages 13–14):**
+  - Real `harbor 0.25.0` CLI orchestration (`HarborValidator`, `HarborContainerCleanup`, `HarborValidationRepairService`, `backend/worker/stage_handlers_phase14.py`, Alembic `0005_phase14_validation_runs.py`) executing `harbor run -a nop -k 1 --no-delete -y` (`reward == 0.0`) and `harbor run -a oracle -k 1 --no-delete -y` (`reward == 1.0`), persisting trial logs prior to ownership-verified container cleanup, isolating Docker socket behind `harbor-docker-proxy` + `harbor-worker`, and running bounded ORACLE patch repair (`v2+`).
+- **Phases 15–19:** Mutation testing, pairwise diversity gating, evidence bundle export, frontend redesign, and final competition submission remain scheduled (`BLOCKED` honestly at Stage 15 `task_quality_assessment`).
 
 ---
 
@@ -179,6 +181,7 @@ npm run build
 | **Project / Job / Artifact Mutation** | `POST/PATCH/DELETE /api/projects*`, `POST /api/projects/{id}/jobs`, `POST/DELETE /api/projects/{id}/artifacts*` | `operator` or `admin` + resource ownership |
 | **Artifact Download** | `GET /api/artifacts/{artifact_id}` | Authenticated owner or `admin` + SHA-256 verification |
 | **Repo Intelligence, LLM, Candidates & Specs** | `GET /api/jobs/{id}/repository-index*`, `/llm-usage`, `/candidates*`, `/specifications*` | Authenticated owner or `admin` (`404` on cross-user access) |
+| **Harbor Tasks & Validation Matrix** | `GET /api/jobs/{id}/harbor-tasks*`, `/validations*`, `/validation-summary` | Authenticated owner or `admin` (`404` on cross-user access) |
 | **Admin Governance** | `GET /api/admin/users`, `PATCH /api/admin/users/{id}/role`, `GET /api/admin/audit-logs` | `admin` only (`403` + `rbac.denied` audit otherwise) |
 | **Legacy Operational Routes** | `POST /api/pipeline/start`, `GET /api/pipelines`, `GET/POST /api/pipeline/{id}*`, `/api/research*`, `/api/gitlab*`, `/api/deploy/{id}`, `/api/agents/status`, `/api/rag/*`, `/api/metrics`, `/api/stats` | Authenticated + RBAC (`operator`/`admin` for mutations) + ownership scoping |
 
