@@ -1600,6 +1600,397 @@ class Settings(BaseSettings):
         max_length=64,
     )
 
+    # ── Phase 15: Mutation Testing, Quality Rubric & Diversity Verification ────
+    mutation_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("RTF_MUTATION_ENABLED", "MUTATION_ENABLED"),
+    )
+    mutation_operators: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "bool_invert",
+            "cmp_reverse",
+            "branch_swap",
+            "return_none",
+            "return_default",
+            "const_tweak",
+            "guard_remove",
+        ],
+        validation_alias=AliasChoices("RTF_MUTATION_OPERATORS", "MUTATION_OPERATORS"),
+    )
+    mutation_max_attempts_per_task: int = Field(
+        default=8,
+        validation_alias=AliasChoices(
+            "RTF_MUTATION_MAX_ATTEMPTS_PER_TASK", "MUTATION_MAX_ATTEMPTS_PER_TASK"
+        ),
+        ge=1,
+        le=50,
+    )
+    mutation_timeout_sec: int = Field(
+        default=120,
+        validation_alias=AliasChoices("RTF_MUTATION_TIMEOUT_SEC", "MUTATION_TIMEOUT_SEC"),
+        ge=10,
+        le=900,
+    )
+    mutation_memory_limit: str = Field(
+        default="1g",
+        validation_alias=AliasChoices(
+            "RTF_MUTATION_MEMORY_LIMIT", "MUTATION_MEMORY_LIMIT"
+        ),
+        min_length=2,
+        max_length=16,
+    )
+    mutation_min_kill_rate: float = Field(
+        default=0.60,
+        validation_alias=AliasChoices(
+            "RTF_MUTATION_MIN_KILL_RATE", "MUTATION_MIN_KILL_RATE"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    mutation_seed: int = Field(
+        default=20261202,
+        validation_alias=AliasChoices("RTF_MUTATION_SEED", "MUTATION_SEED"),
+        ge=0,
+    )
+    mutation_engine_version: str = Field(
+        default="1.0.0",
+        validation_alias=AliasChoices(
+            "RTF_MUTATION_ENGINE_VERSION", "MUTATION_ENGINE_VERSION"
+        ),
+    )
+    mutation_operator_version: str = Field(
+        default="1.0.0",
+        validation_alias=AliasChoices(
+            "RTF_MUTATION_OPERATOR_VERSION", "MUTATION_OPERATOR_VERSION"
+        ),
+    )
+    mutation_threshold_version: str = Field(
+        default="project-calibrated-v1",
+        validation_alias=AliasChoices(
+            "RTF_MUTATION_THRESHOLD_VERSION", "MUTATION_THRESHOLD_VERSION"
+        ),
+    )
+    mutation_max_output_bytes: int = Field(
+        default=524_288,
+        validation_alias=AliasChoices(
+            "RTF_MUTATION_MAX_OUTPUT_BYTES", "MUTATION_MAX_OUTPUT_BYTES"
+        ),
+        ge=4096,
+        le=10_485_760,
+    )
+    quality_rubric_version: str = Field(
+        default="project-rubric-v1",
+        validation_alias=AliasChoices(
+            "RTF_QUALITY_RUBRIC_VERSION", "QUALITY_RUBRIC_VERSION"
+        ),
+    )
+    quality_min_acceptance_score: float = Field(
+        default=0.70,
+        validation_alias=AliasChoices(
+            "RTF_QUALITY_MIN_ACCEPTANCE_SCORE", "QUALITY_MIN_ACCEPTANCE_SCORE"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    quality_weight_novelty: float = Field(
+        default=0.15,
+        validation_alias=AliasChoices(
+            "RTF_QUALITY_WEIGHT_NOVELTY", "QUALITY_WEIGHT_NOVELTY"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    quality_weight_specification: float = Field(
+        default=0.15,
+        validation_alias=AliasChoices(
+            "RTF_QUALITY_WEIGHT_SPECIFICATION", "QUALITY_WEIGHT_SPECIFICATION"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    quality_weight_implementation: float = Field(
+        default=0.15,
+        validation_alias=AliasChoices(
+            "RTF_QUALITY_WEIGHT_IMPLEMENTATION", "QUALITY_WEIGHT_IMPLEMENTATION"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    quality_weight_test_quality: float = Field(
+        default=0.20,
+        validation_alias=AliasChoices(
+            "RTF_QUALITY_WEIGHT_TEST_QUALITY", "QUALITY_WEIGHT_TEST_QUALITY"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    quality_weight_mutation: float = Field(
+        default=0.15,
+        validation_alias=AliasChoices(
+            "RTF_QUALITY_WEIGHT_MUTATION", "QUALITY_WEIGHT_MUTATION"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    quality_weight_realism: float = Field(
+        default=0.10,
+        validation_alias=AliasChoices(
+            "RTF_QUALITY_WEIGHT_REALISM", "QUALITY_WEIGHT_REALISM"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    quality_weight_reproducibility: float = Field(
+        default=0.10,
+        validation_alias=AliasChoices(
+            "RTF_QUALITY_WEIGHT_REPRODUCIBILITY", "QUALITY_WEIGHT_REPRODUCIBILITY"
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+    diversity_similarity_max: float = Field(
+        default=0.55,
+        validation_alias=AliasChoices(
+            "RTF_DIVERSITY_SIMILARITY_MAX", "DIVERSITY_SIMILARITY_MAX"
+        ),
+        ge=0.1,
+        le=1.0,
+    )
+    diversity_behavioral_overlap_max: float = Field(
+        default=0.50,
+        validation_alias=AliasChoices(
+            "RTF_DIVERSITY_BEHAVIORAL_OVERLAP_MAX", "DIVERSITY_BEHAVIORAL_OVERLAP_MAX"
+        ),
+        ge=0.1,
+        le=1.0,
+    )
+    diversity_min_subsystems: int = Field(
+        default=3,
+        validation_alias=AliasChoices(
+            "RTF_DIVERSITY_MIN_SUBSYSTEMS", "DIVERSITY_MIN_SUBSYSTEMS"
+        ),
+        ge=1,
+        le=5,
+    )
+    diversity_selection_strategy: Literal["mmr_greedy", "exhaustive_optimal"] = Field(
+        default="exhaustive_optimal",
+        validation_alias=AliasChoices(
+            "RTF_DIVERSITY_SELECTION_STRATEGY", "DIVERSITY_SELECTION_STRATEGY"
+        ),
+    )
+    diversity_candidate_pool_limit: int = Field(
+        default=20,
+        validation_alias=AliasChoices(
+            "RTF_DIVERSITY_CANDIDATE_POOL_LIMIT", "DIVERSITY_CANDIDATE_POOL_LIMIT"
+        ),
+        ge=5,
+        le=100,
+    )
+
+    # ── Phase 16: Evidence Bundling, Secret Scanning & ZIP Export ────────────
+    evidence_export_root: Optional[Path] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_EXPORT_ROOT", "EVIDENCE_EXPORT_ROOT"
+        ),
+    )
+    evidence_schema_version: str = Field(
+        default="1.0",
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_SCHEMA_VERSION", "EVIDENCE_SCHEMA_VERSION"
+        ),
+    )
+    evidence_exporter_version: str = Field(
+        default="1.0.0",
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_EXPORTER_VERSION", "EVIDENCE_EXPORTER_VERSION"
+        ),
+    )
+    evidence_retention_days: int = Field(
+        default=90,
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_RETENTION_DAYS", "EVIDENCE_RETENTION_DAYS"
+        ),
+        ge=1,
+        le=3650,
+    )
+    evidence_max_file_count: int = Field(
+        default=500,
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_MAX_FILE_COUNT", "EVIDENCE_MAX_FILE_COUNT"
+        ),
+        ge=10,
+        le=10000,
+    )
+    evidence_max_artifact_bytes: int = Field(
+        default=33_554_432,
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_MAX_ARTIFACT_BYTES", "EVIDENCE_MAX_ARTIFACT_BYTES"
+        ),
+        ge=4096,
+        le=268_435_456,
+    )
+    evidence_max_archive_bytes: int = Field(
+        default=268_435_456,
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_MAX_ARCHIVE_BYTES", "EVIDENCE_MAX_ARCHIVE_BYTES"
+        ),
+        ge=65_536,
+        le=2_147_483_648,
+    )
+    evidence_max_path_length: int = Field(
+        default=240,
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_MAX_PATH_LENGTH", "EVIDENCE_MAX_PATH_LENGTH"
+        ),
+        ge=32,
+        le=1024,
+    )
+    evidence_max_nesting_depth: int = Field(
+        default=8,
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_MAX_NESTING_DEPTH", "EVIDENCE_MAX_NESTING_DEPTH"
+        ),
+        ge=2,
+        le=32,
+    )
+    evidence_zip_compress_level: int = Field(
+        default=6,
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_ZIP_COMPRESS_LEVEL", "EVIDENCE_ZIP_COMPRESS_LEVEL"
+        ),
+        ge=0,
+        le=9,
+    )
+    evidence_export_profile: Literal["reviewer", "public", "internal"] = Field(
+        default="reviewer",
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_EXPORT_PROFILE", "EVIDENCE_EXPORT_PROFILE"
+        ),
+    )
+    evidence_extra_secret_patterns: Annotated[list[str], NoDecode] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "RTF_EVIDENCE_EXTRA_SECRET_PATTERNS", "EVIDENCE_EXTRA_SECRET_PATTERNS"
+        ),
+    )
+
+    # ── Phase 17: API Surface, SSE Observability, Health & Metrics ───────────
+    api_default_page_limit: int = Field(
+        default=50,
+        validation_alias=AliasChoices(
+            "RTF_API_DEFAULT_PAGE_LIMIT", "API_DEFAULT_PAGE_LIMIT"
+        ),
+        ge=1,
+        le=500,
+    )
+    api_max_page_limit: int = Field(
+        default=200,
+        validation_alias=AliasChoices("RTF_API_MAX_PAGE_LIMIT", "API_MAX_PAGE_LIMIT"),
+        ge=10,
+        le=1000,
+    )
+    sse_heartbeat_interval_sec: float = Field(
+        default=10.0,
+        validation_alias=AliasChoices(
+            "RTF_SSE_HEARTBEAT_INTERVAL_SEC", "SSE_HEARTBEAT_INTERVAL_SEC"
+        ),
+        ge=0.5,
+        le=120.0,
+    )
+    sse_max_connection_duration_sec: float = Field(
+        default=300.0,
+        validation_alias=AliasChoices(
+            "RTF_SSE_MAX_CONNECTION_DURATION_SEC", "SSE_MAX_CONNECTION_DURATION_SEC"
+        ),
+        ge=5.0,
+        le=3600.0,
+    )
+    sse_replay_window: int = Field(
+        default=200,
+        validation_alias=AliasChoices("RTF_SSE_REPLAY_WINDOW", "SSE_REPLAY_WINDOW"),
+        ge=10,
+        le=5000,
+    )
+    sse_max_concurrent_clients: int = Field(
+        default=50,
+        validation_alias=AliasChoices(
+            "RTF_SSE_MAX_CONCURRENT_CLIENTS", "SSE_MAX_CONCURRENT_CLIENTS"
+        ),
+        ge=1,
+        le=1000,
+    )
+    sse_event_retention_hours: int = Field(
+        default=72,
+        validation_alias=AliasChoices(
+            "RTF_SSE_EVENT_RETENTION_HOURS", "SSE_EVENT_RETENTION_HOURS"
+        ),
+        ge=1,
+        le=720,
+    )
+    sse_redis_channel_prefix: str = Field(
+        default="repotask:job_events",
+        validation_alias=AliasChoices(
+            "RTF_SSE_REDIS_CHANNEL_PREFIX", "SSE_REDIS_CHANNEL_PREFIX"
+        ),
+        min_length=3,
+        max_length=64,
+    )
+    metrics_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("RTF_METRICS_ENABLED", "METRICS_ENABLED"),
+    )
+    metrics_auth_required: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "RTF_METRICS_AUTH_REQUIRED", "METRICS_AUTH_REQUIRED"
+        ),
+    )
+    metrics_duration_buckets: Annotated[list[float], NoDecode] = Field(
+        default_factory=lambda: [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 15.0, 60.0],
+        validation_alias=AliasChoices(
+            "RTF_METRICS_DURATION_BUCKETS", "METRICS_DURATION_BUCKETS"
+        ),
+    )
+    health_check_timeout_sec: float = Field(
+        default=3.0,
+        validation_alias=AliasChoices(
+            "RTF_HEALTH_CHECK_TIMEOUT_SEC", "HEALTH_CHECK_TIMEOUT_SEC"
+        ),
+        ge=0.5,
+        le=30.0,
+    )
+    rate_limit_job_create: str = Field(
+        default="20/minute",
+        validation_alias=AliasChoices(
+            "RTF_RATE_LIMIT_JOB_CREATE", "RATE_LIMIT_JOB_CREATE"
+        ),
+    )
+    rate_limit_repo_acquire: str = Field(
+        default="15/minute",
+        validation_alias=AliasChoices(
+            "RTF_RATE_LIMIT_REPO_ACQUIRE", "RATE_LIMIT_REPO_ACQUIRE"
+        ),
+    )
+    rate_limit_harbor_validate: str = Field(
+        default="20/minute",
+        validation_alias=AliasChoices(
+            "RTF_RATE_LIMIT_HARBOR_VALIDATE", "RATE_LIMIT_HARBOR_VALIDATE"
+        ),
+    )
+    rate_limit_evidence_export: str = Field(
+        default="20/minute",
+        validation_alias=AliasChoices(
+            "RTF_RATE_LIMIT_EVIDENCE_EXPORT", "RATE_LIMIT_EVIDENCE_EXPORT"
+        ),
+    )
+    rate_limit_sse_connect: str = Field(
+        default="30/minute",
+        validation_alias=AliasChoices(
+            "RTF_RATE_LIMIT_SSE_CONNECT", "RATE_LIMIT_SSE_CONNECT"
+        ),
+    )
+
     # ── Runtime Metadata (non-secret) ─────────────────────────────────────────
     loaded_env_file: Optional[Path] = None
 
@@ -1614,11 +2005,23 @@ class Settings(BaseSettings):
         "testgen_forbidden_imports",
         "testgen_forbidden_calls",
         "harbor_lint_ignored_rules",
+        "mutation_operators",
+        "evidence_extra_secret_patterns",
         mode="before",
     )
     @classmethod
     def _validate_list_field(cls, v: Any) -> list[str]:
         return _parse_csv_or_list(v)
+
+    @field_validator("metrics_duration_buckets", mode="before")
+    @classmethod
+    def _validate_float_buckets(cls, v: Any) -> list[float]:
+        if isinstance(v, str):
+            raw_parts = json.loads(v) if v.strip().startswith("[") else [p.strip() for p in v.split(",") if p.strip()]
+            return [float(x) for x in raw_parts]
+        if isinstance(v, (list, tuple)):
+            return [float(x) for x in v]
+        return list(v)
 
     @field_validator("log_level")
     @classmethod
@@ -1641,6 +2044,7 @@ class Settings(BaseSettings):
         "celery_result_backend",
         "harbor_output_root",
         "harbor_validation_output_root",
+        "evidence_export_root",
         mode="before",
     )
     @classmethod
@@ -1684,6 +2088,11 @@ class Settings(BaseSettings):
         else:
             self.harbor_validation_output_root = self.harbor_validation_output_root.expanduser().resolve(strict=False)
 
+        if self.evidence_export_root is None:
+            self.evidence_export_root = (resolved_data / "evidence_exports").resolve(strict=False)
+        else:
+            self.evidence_export_root = self.evidence_export_root.expanduser().resolve(strict=False)
+
         # Reject root filesystem paths like "/" or "C:\\"
         for label, path in (
             ("data_root", self.data_root),
@@ -1693,6 +2102,7 @@ class Settings(BaseSettings):
             ("repo_storage_root", self.repo_storage_root),
             ("harbor_output_root", self.harbor_output_root),
             ("harbor_validation_output_root", self.harbor_validation_output_root),
+            ("evidence_export_root", self.evidence_export_root),
         ):
             if path == Path(path.anchor):
                 raise ValueError(f"{label} cannot point to filesystem root '{path}'.")

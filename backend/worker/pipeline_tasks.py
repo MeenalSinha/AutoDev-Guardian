@@ -119,3 +119,42 @@ def run_legacy_pipeline(
 
     execute_legacy_pipeline_sync(pipeline_id, feature_request, requirements_txt)
     return {"pipeline_id": pipeline_id, "legacy_completed": True}
+
+
+@celery_app.task(
+    name="worker.validate_harbor_task",
+    bind=True,
+    acks_late=True,
+)
+def validate_harbor_task(
+    self,
+    *,
+    job_id: str,
+    harbor_task_id: str,
+    mode: str = "both",
+) -> dict[str, Any]:
+    """Execute on-demand Harbor NOP/ORACLE validation on the validation Celery queue."""
+    from core.repositories import TaskRepository
+    from services.harbor_validator import HarborValidator
+
+    cfg = get_settings()
+    validator = HarborValidator(settings=cfg)
+    results: dict[str, Any] = {"job_id": job_id, "harbor_task_id": harbor_task_id, "runs": []}
+    modes = ("nop", "oracle") if mode == "both" else (mode,)
+    with get_db() as db:
+        tasks = TaskRepository.list_harbor_tasks_for_job(db, job_id)
+        ht = next((t for t in tasks if str(t.id) == harbor_task_id), None)
+        if ht is None:
+            raise LookupError(f"HarborTask '{harbor_task_id}' not found on job '{job_id}'.")
+        for m in modes:
+            run = validator.validate_task_mode(db, harbor_task=ht, mode=m)
+            results["runs"].append(
+                {
+                    "validation_id": str(run.id),
+                    "mode": run.mode,
+                    "status": run.status,
+                    "reward": run.reward,
+                }
+            )
+        db.commit()
+    return results

@@ -215,6 +215,30 @@ This document describes all centralized configuration settings validated by `bac
 | `HARBOR_MAX_LOG_BYTES` / `HARBOR_MAX_RESULT_JSON_BYTES` | Maximum captured trial log / `result.json` size | Optional | `int` | `2097152` / `1048576` | Bounds memory/DB artifact payloads. | No |
 | `CELERY_VALIDATION_QUEUE` (`RTF_CELERY_VALIDATION_QUEUE`) | Dedicated queue consumed by `harbor-worker` | Optional | `str` | `repotask.validation` | Isolates Harbor Docker access from `backend`. | No |
 
+### Mutation Testing, Quality Rubric & Diversity Verification (Phase 15)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `MUTATION_MIN_KILL_RATE` (`RTF_MUTATION_MIN_KILL_RATE`) | Project-calibrated mutation kill rate cutoff | Optional | `float` | `0.60` | `0.0 <= val <= 1.0` (`project_calibrated_non_official`). | No |
+| `MUTATION_MAX_ATTEMPTS_PER_TASK` / `MUTATION_SEED` / `MUTATION_TIMEOUT_SEC` | Per-task mutant cap, deterministic RNG seed, Docker timeout | Optional | `int` | `20` / `20261202` / `120` | Bounds isolated Docker mutant execution. | No |
+| `QUALITY_MIN_ACCEPTANCE_SCORE` | Weighted 7-dimension quality rubric threshold | Optional | `float` | `0.70` | Subject to critical fail-closed overrides. | No |
+| `DIVERSITY_SIMILARITY_MAX` / `DIVERSITY_BEHAVIORAL_OVERLAP_MAX` / `DIVERSITY_MIN_SUBSYSTEMS` | Pairwise similarity & subsystem spread constraints | Optional | `float` / `int` | `0.55` / `0.50` / `3` | Enforces 5 genuinely distinct selected tasks. | No |
+
+### Evidence Bundling, Secret Scanning & ZIP Export (Phase 16)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `EVIDENCE_EXPORT_ROOT` (`RTF_EVIDENCE_EXPORT_ROOT`) | Output root for exported ZIP bundles | Optional | `Path` | `<DATA_ROOT>/evidence_exports` | Canonicalized non-root path. | No |
+| `EVIDENCE_EXPORT_PROFILE` | Default export visibility profile | Optional | `reviewer \| public \| internal` | `reviewer` | Scrubs internal logs/calls on `public`. | No |
+| `EVIDENCE_MAX_FILE_COUNT` / `EVIDENCE_MAX_ARTIFACT_BYTES` / `EVIDENCE_MAX_ARCHIVE_BYTES` | Bundle size/count bounds | Optional | `int` | `500` / `33554432` / `268435456` | Enforced pre-packaging and pre-save. | No |
+| `EVIDENCE_EXTRA_SECRET_PATTERNS` | Additional regex patterns scanned by `THR-06` | Optional | `list[str]` (CSV/JSON) | `[]` | Applied on staged copies only. | No |
+
+### API Pagination, Durable SSE, Health & Prometheus Metrics (Phase 17)
+| Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
+|---|---|---|---|---|---|---|
+| `API_DEFAULT_PAGE_LIMIT` / `API_MAX_PAGE_LIMIT` | List endpoint pagination defaults & ceiling | Optional | `int` | `50` / `200` | Bounds `/api/jobs`, snapshots, bundles & reports. | No |
+| `SSE_HEARTBEAT_INTERVAL_SEC` / `SSE_MAX_CONNECTION_DURATION_SEC` / `SSE_REPLAY_WINDOW` / `SSE_MAX_CONCURRENT_CLIENTS` | SSE stream lifecycle & resource limits | Optional | `float` / `int` | `10.0` / `300.0` / `200` / `50` | Enforces heartbeat, replay & `429` slot caps. | No |
+| `METRICS_ENABLED` / `METRICS_AUTH_REQUIRED` / `METRICS_DURATION_BUCKETS` | Prometheus `/metrics` controls | Optional | `bool` / `list[float]` | `true` / `false` / `[0.01..60.0]` | Positive sorted buckets for HTTP latency histogram. | No |
+| `RATE_LIMIT_REPO_ACQUIRE` / `HARBOR_VALIDATE` / `EVIDENCE_EXPORT` / `SSE_CONNECT` | SlowAPI endpoint rate limits | Optional | `str` | `15/m`, `20/m`, `20/m`, `30/m` | Evaluated per active FastAPI app config. | No |
+
 ### Observability
 | Variable | Description | Required | Type | Default | Validation / Behavior | Secret |
 |---|---|---|---|---|---|---|

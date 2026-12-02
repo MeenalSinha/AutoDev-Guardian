@@ -78,6 +78,13 @@ HARBOR_PACKAGE_STATUSES = ("pending", "packaged", "lint_failed", "failed")
 VALIDATION_MODES = ("nop", "oracle", "mutation")
 VALIDATION_STATUSES = ("passed", "failed", "crashed")
 QUALITY_VERDICTS = ("accepted", "rejected")
+QUALITY_SELECTION_STATUSES = (
+    "pending",
+    "selected",
+    "rejected_quality",
+    "rejected_diversity",
+)
+EVIDENCE_BUNDLE_STATUSES = ("final", "incomplete_diagnostic", "blocked")
 ARTIFACT_TYPES = (
     "repo_snapshot",
     "repo_index",

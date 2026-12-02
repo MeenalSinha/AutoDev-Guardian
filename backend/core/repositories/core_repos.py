@@ -15,6 +15,7 @@ from core.models import (
     AUDIT_OUTCOMES,
     BASELINE_STATUSES,
     CLEANUP_STATUSES,
+    EVIDENCE_BUNDLE_STATUSES,
     EXECUTION_RUN_STATUSES,
     JOB_OUTBOX_STATUSES,
     JOB_STATUSES,
@@ -22,6 +23,7 @@ from core.models import (
     LLM_COST_STATUSES,
     LLM_TOKEN_SOURCES,
     NOVELTY_STATUSES,
+    QUALITY_SELECTION_STATUSES,
     REPO_INDEX_STATUSES,
     SPEC_LINT_STATUSES,
     STAGE_STATUSES,
@@ -29,11 +31,13 @@ from core.models import (
     Artifact,
     AuditLog,
     BaselineVerification,
+    EvidenceBundle,
     ExecutionRun,
     FeatureCandidate,
     FeatureSpecification,
     GenerationJob,
     HarborTask,
+    JobEvent,
     JobLog,
     JobOutbox,
     LLMCallLog,
@@ -1246,27 +1250,138 @@ class TaskRepository:
         harbor_task_id: str,
         mutation_total: int,
         mutation_killed: int,
-        mutation_kill_rate: float,
+        mutation_kill_rate: Optional[float],
         verdict: str,
         rationale: str = "",
         rubric_scores_json: Optional[dict[str, Any]] = None,
         diversity_cluster_id: Optional[str] = None,
         similarity_max: Optional[float] = None,
+        job_id: Optional[str] = None,
+        rubric_version: str = "project-rubric-v1",
+        mutation_threshold_version: str = "project-calibrated-v1",
+        mutation_threshold: float = 0.60,
+        mutation_valid: int = 0,
+        mutation_survived: int = 0,
+        mutation_invalid: int = 0,
+        mutation_equivalent: int = 0,
+        mutation_timed_out: int = 0,
+        mutation_infra_error: int = 0,
+        mutation_unresolved: int = 0,
+        overall_score: float = 0.0,
+        selection_status: str = "pending",
+        mutation_report_artifact_id: Optional[str] = None,
+        diversity_report_artifact_id: Optional[str] = None,
+        evidence_refs_json: Optional[dict[str, Any]] = None,
     ) -> QualityReport:
+        if selection_status not in QUALITY_SELECTION_STATUSES:
+            raise ValueError(f"Unsupported quality selection_status '{selection_status}'.")
+        existing = db.scalar(
+            select(QualityReport).where(QualityReport.harbor_task_id == harbor_task_id)
+        )
+        if existing is not None:
+            existing.job_id = job_id or existing.job_id
+            existing.rubric_version = rubric_version
+            existing.mutation_threshold_version = mutation_threshold_version
+            existing.mutation_threshold = mutation_threshold
+            existing.mutation_total = mutation_total
+            existing.mutation_valid = mutation_valid
+            existing.mutation_killed = mutation_killed
+            existing.mutation_survived = mutation_survived
+            existing.mutation_invalid = mutation_invalid
+            existing.mutation_equivalent = mutation_equivalent
+            existing.mutation_timed_out = mutation_timed_out
+            existing.mutation_infra_error = mutation_infra_error
+            existing.mutation_unresolved = mutation_unresolved
+            existing.mutation_kill_rate = mutation_kill_rate
+            existing.overall_score = overall_score
+            existing.rubric_scores_json = rubric_scores_json or {}
+            if diversity_cluster_id is not None:
+                existing.diversity_cluster_id = diversity_cluster_id
+            if similarity_max is not None:
+                existing.similarity_max = similarity_max
+            existing.selection_status = selection_status
+            existing.mutation_report_artifact_id = mutation_report_artifact_id
+            if diversity_report_artifact_id is not None:
+                existing.diversity_report_artifact_id = diversity_report_artifact_id
+            existing.evidence_refs_json = evidence_refs_json or {}
+            existing.verdict = verdict
+            existing.rationale = rationale
+            db.flush()
+            return existing
+
         report = QualityReport(
             harbor_task_id=harbor_task_id,
+            job_id=job_id,
+            rubric_version=rubric_version,
+            mutation_threshold_version=mutation_threshold_version,
+            mutation_threshold=mutation_threshold,
             mutation_total=mutation_total,
+            mutation_valid=mutation_valid,
             mutation_killed=mutation_killed,
+            mutation_survived=mutation_survived,
+            mutation_invalid=mutation_invalid,
+            mutation_equivalent=mutation_equivalent,
+            mutation_timed_out=mutation_timed_out,
+            mutation_infra_error=mutation_infra_error,
+            mutation_unresolved=mutation_unresolved,
             mutation_kill_rate=mutation_kill_rate,
+            overall_score=overall_score,
             rubric_scores_json=rubric_scores_json or {},
             diversity_cluster_id=diversity_cluster_id,
             similarity_max=similarity_max,
+            selection_status=selection_status,
+            mutation_report_artifact_id=mutation_report_artifact_id,
+            diversity_report_artifact_id=diversity_report_artifact_id,
+            evidence_refs_json=evidence_refs_json or {},
             verdict=verdict,
             rationale=rationale,
         )
         db.add(report)
         db.flush()
         return report
+
+    @staticmethod
+    def list_quality_reports_for_job(db: Session, job_id: str) -> list[QualityReport]:
+        return list(
+            db.scalars(
+                select(QualityReport)
+                .join(HarborTask, QualityReport.harbor_task_id == HarborTask.id)
+                .where(HarborTask.job_id == job_id)
+                .order_by(HarborTask.task_slug.asc(), HarborTask.task_version.desc())
+            ).all()
+        )
+
+    @staticmethod
+    def update_quality_selection(
+        db: Session,
+        harbor_task_id: str,
+        *,
+        selection_status: str,
+        similarity_max: Optional[float] = None,
+        diversity_cluster_id: Optional[str] = None,
+        diversity_report_artifact_id: Optional[str] = None,
+        is_final_selected: Optional[bool] = None,
+    ) -> Optional[QualityReport]:
+        if selection_status not in QUALITY_SELECTION_STATUSES:
+            raise ValueError(f"Unsupported quality selection_status '{selection_status}'.")
+        rep = db.scalar(
+            select(QualityReport).where(QualityReport.harbor_task_id == harbor_task_id)
+        )
+        if rep is None:
+            return None
+        rep.selection_status = selection_status
+        if similarity_max is not None:
+            rep.similarity_max = similarity_max
+        if diversity_cluster_id is not None:
+            rep.diversity_cluster_id = diversity_cluster_id
+        if diversity_report_artifact_id is not None:
+            rep.diversity_report_artifact_id = diversity_report_artifact_id
+        if is_final_selected is not None:
+            ht = db.get(HarborTask, harbor_task_id)
+            if ht is not None:
+                ht.is_final_selected = bool(is_final_selected)
+        db.flush()
+        return rep
 
 
 class ArtifactRepository:
@@ -1785,3 +1900,121 @@ class LLMCallLogRepository:
                 for r in rows
             ],
         }
+
+
+class JobEventRepository:
+    """Durable, ordered SSE event repository."""
+
+    @staticmethod
+    def append(
+        db: Session,
+        *,
+        event_id: str,
+        job_id: str,
+        event_type: str,
+        stage_id: Optional[str] = None,
+        payload_json: Optional[dict[str, Any]] = None,
+    ) -> JobEvent:
+        existing = db.scalar(select(JobEvent).where(JobEvent.event_id == event_id))
+        if existing is not None:
+            return existing
+        ev = JobEvent(
+            event_id=event_id,
+            job_id=job_id,
+            event_type=event_type,
+            stage_id=stage_id,
+            payload_json=dict(payload_json or {}),
+        )
+        db.add(ev)
+        db.flush()
+        return ev
+
+    @staticmethod
+    def list_for_job(
+        db: Session,
+        job_id: str,
+        *,
+        after_event_id: Optional[str] = None,
+        limit: int = 200,
+    ) -> list[JobEvent]:
+        stmt = select(JobEvent).where(JobEvent.job_id == job_id)
+        if after_event_id:
+            marker = db.scalar(
+                select(JobEvent).where(
+                    JobEvent.job_id == job_id, JobEvent.event_id == after_event_id
+                )
+            )
+            if marker is not None:
+                stmt = stmt.where(JobEvent.id > marker.id)
+        return list(
+            db.scalars(stmt.order_by(JobEvent.id.asc()).limit(max(1, limit))).all()
+        )
+
+
+class EvidenceBundleRepository:
+    """Immutable versioned evidence export persistence repository."""
+
+    @staticmethod
+    def next_version_for_job(db: Session, job_id: str) -> int:
+        max_ver = db.scalar(
+            select(func.max(EvidenceBundle.version)).where(EvidenceBundle.job_id == job_id)
+        )
+        return int(max_ver or 0) + 1
+
+    @staticmethod
+    def create(
+        db: Session,
+        *,
+        job_id: str,
+        export_profile: str,
+        status: str,
+        schema_version: str,
+        exporter_version: str,
+        base_commit: str,
+        selected_task_ids_json: list[str],
+        bundle_artifact_id: Optional[str] = None,
+        job_evidence_artifact_id: Optional[str] = None,
+        validation_report_artifact_id: Optional[str] = None,
+        manifest_artifact_id: Optional[str] = None,
+        secret_scan_report_json: Optional[dict[str, Any]] = None,
+        archive_sha256: Optional[str] = None,
+        archive_size_bytes: int = 0,
+        version: Optional[int] = None,
+    ) -> EvidenceBundle:
+        if status not in EVIDENCE_BUNDLE_STATUSES:
+            raise ValueError(f"Unsupported evidence bundle status '{status}'.")
+        ver = version or EvidenceBundleRepository.next_version_for_job(db, job_id)
+        bundle = EvidenceBundle(
+            job_id=job_id,
+            version=ver,
+            export_profile=export_profile,
+            status=status,
+            schema_version=schema_version,
+            exporter_version=exporter_version,
+            base_commit=base_commit,
+            selected_task_ids_json=list(selected_task_ids_json),
+            bundle_artifact_id=bundle_artifact_id,
+            job_evidence_artifact_id=job_evidence_artifact_id,
+            validation_report_artifact_id=validation_report_artifact_id,
+            manifest_artifact_id=manifest_artifact_id,
+            secret_scan_report_json=dict(secret_scan_report_json or {}),
+            archive_sha256=archive_sha256,
+            archive_size_bytes=archive_size_bytes,
+        )
+        db.add(bundle)
+        db.flush()
+        return bundle
+
+    @staticmethod
+    def list_for_job(db: Session, job_id: str) -> list[EvidenceBundle]:
+        return list(
+            db.scalars(
+                select(EvidenceBundle)
+                .where(EvidenceBundle.job_id == job_id)
+                .order_by(EvidenceBundle.version.desc())
+            ).all()
+        )
+
+    @staticmethod
+    def get(db: Session, bundle_id: str) -> Optional[EvidenceBundle]:
+        return db.get(EvidenceBundle, bundle_id)

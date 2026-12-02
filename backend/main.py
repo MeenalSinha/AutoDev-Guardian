@@ -39,8 +39,14 @@ logger = logging.getLogger(__name__)
 
 # ── 2. Remaining imports (settings & logging configured) ──────────────────────
 from api.auth_routes import router as auth_router
+from api.event_routes import event_router
 from api.forge_routes import forge_router
+from api.health_routes import health_router
+from api.job_routes import job_router
+from api.metrics_routes import metrics_router
+from api.repo_routes import repo_router
 from api.routes import router as api_router
+from api.task_routes import task_router
 from core.database import (
     DatabaseManager,
     check_database_health,
@@ -49,6 +55,7 @@ from core.database import (
     dispose_database,
 )
 from core.state import state
+from services.metrics import PrometheusHTTPMiddleware
 
 
 def create_app(app_settings: Settings | None = None) -> FastAPI:
@@ -107,31 +114,17 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         RequestCorrelationMiddleware,
         header_name=cfg.request_id_header,
     )
+    application.add_middleware(PrometheusHTTPMiddleware)
 
     application.include_router(api_router, prefix="/api")
     application.include_router(forge_router, prefix="/api")
     application.include_router(auth_router, prefix="/api")
-
-    @application.get("/health")
-    def health():
-        """Public liveness endpoint — exposes no internal config or credentials."""
-        return {
-            "status": "ok",
-            "service": cfg.app_name,
-            "version": cfg.app_version,
-        }
-
-    @application.get("/health/ready")
-    def readiness(request: Request):
-        """Public readiness endpoint — minimal status without infrastructure details."""
-        db_manager = getattr(request.app.state, "db_manager", None)
-        db_status = db_manager.health() if db_manager is not None else check_database_health()
-        if not db_status["ok"]:
-            return JSONResponse(
-                status_code=503,
-                content={"status": "not_ready", "database": "unavailable"},
-            )
-        return {"status": "ready", "database": "ok"}
+    application.include_router(repo_router, prefix="/api")
+    application.include_router(job_router, prefix="/api")
+    application.include_router(task_router, prefix="/api")
+    application.include_router(event_router, prefix="/api")
+    application.include_router(health_router)
+    application.include_router(metrics_router)
 
     return application
 

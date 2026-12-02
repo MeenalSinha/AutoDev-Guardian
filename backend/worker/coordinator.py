@@ -35,6 +35,8 @@ from core.repositories import (
     StageAlreadyClaimedError,
     StaleExecutionLeaseError,
 )
+from services.event_bus import JobEventBus
+from services.metrics import METRICS
 from worker.cancellation import is_job_cancelled
 from worker.dag import STAGE_BY_ID, STAGE_DEFINITIONS, StageDefinition, get_ready_stages
 
@@ -317,6 +319,15 @@ def execute_generation_job(
                     source="coordinator",
                     message="All 18 pipeline stages completed.",
                 )
+                JobEventBus.emit(
+                    db,
+                    job_id=job_id,
+                    event_type="job_completed",
+                    payload={"status": "completed", "completed_stages": completed_this_run},
+                    settings=cfg,
+                )
+                METRICS.record_job_status("completed")
+                METRICS.record_sse_event("job_completed")
                 return {
                     "job_id": job_id,
                     "status": "completed",
@@ -334,6 +345,15 @@ def execute_generation_job(
                     source="coordinator",
                     message=f"Job failed: {err_text}",
                 )
+                JobEventBus.emit(
+                    db,
+                    job_id=job_id,
+                    event_type="job_failed",
+                    payload={"status": "failed", "error": err_text},
+                    settings=cfg,
+                )
+                METRICS.record_job_status("failed")
+                METRICS.record_sse_event("job_failed")
                 return {
                     "job_id": job_id,
                     "status": "failed",
@@ -375,6 +395,15 @@ def execute_generation_job(
                 source="coordinator",
                 message=f"Starting stage '{next_stage_def.display_name}' (attempt {attempt_no}).",
             )
+            JobEventBus.emit(
+                db,
+                job_id=job_id,
+                event_type="stage_started",
+                stage_id=next_stage_def.stage_id,
+                payload={"attempt": attempt_no, "display_name": next_stage_def.display_name},
+                settings=cfg,
+            )
+            METRICS.record_sse_event("stage_started")
 
         # 2. Execute stage handler outside long DB locks
         handler = active_registry.get(next_stage_def.stage_id) or _unimplemented_stage_handler
@@ -474,6 +503,16 @@ def execute_generation_job(
                     message=f"Completed stage '{next_stage_def.display_name}'.",
                     details_json={"artifact_id": artifact_id, **outcome.metrics},
                 )
+                JobEventBus.emit(
+                    db,
+                    job_id=job_id,
+                    event_type="stage_completed",
+                    stage_id=next_stage_def.stage_id,
+                    payload={"artifact_id": artifact_id, "metrics": outcome.metrics},
+                    settings=cfg,
+                )
+                METRICS.record_stage(next_stage_def.stage_id, "completed")
+                METRICS.record_sse_event("stage_completed")
                 completed_this_run.append(next_stage_def.stage_id)
         else:
             will_retry = bool(
@@ -529,6 +568,20 @@ def execute_generation_job(
                         "failed",
                         error_message=outcome.error_message or outcome.classification,
                     )
+                    JobEventBus.emit(
+                        db,
+                        job_id=job_id,
+                        event_type="stage_failed",
+                        stage_id=next_stage_def.stage_id,
+                        payload={
+                            "classification": outcome.classification,
+                            "error": outcome.error_message,
+                        },
+                        settings=cfg,
+                    )
+                    METRICS.record_stage(next_stage_def.stage_id, "failed")
+                    METRICS.record_job_status("failed")
+                    METRICS.record_sse_event("stage_failed")
                     return {
                         "job_id": job_id,
                         "status": "failed",
@@ -545,8 +598,12 @@ from worker.stage_handlers import register_phase5_6_handlers  # noqa: E402
 from worker.stage_handlers_phase7_10 import register_phase7_10_handlers  # noqa: E402
 from worker.stage_handlers_phase11_13 import register_phase11_13_handlers  # noqa: E402
 from worker.stage_handlers_phase14 import register_phase14_handlers  # noqa: E402
+from worker.stage_handlers_phase15 import register_phase15_handlers  # noqa: E402
+from worker.stage_handlers_phase16 import register_phase16_handlers  # noqa: E402
 
 register_phase5_6_handlers(DEFAULT_STAGE_REGISTRY)
 register_phase7_10_handlers(DEFAULT_STAGE_REGISTRY)
 register_phase11_13_handlers(DEFAULT_STAGE_REGISTRY)
 register_phase14_handlers(DEFAULT_STAGE_REGISTRY)
+register_phase15_handlers(DEFAULT_STAGE_REGISTRY)
+register_phase16_handlers(DEFAULT_STAGE_REGISTRY)

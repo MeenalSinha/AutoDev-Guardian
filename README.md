@@ -1,12 +1,12 @@
 # RepoTask Forge (formerly AutoDev-Guardian)
 
-> Automated, repository-aware coding benchmark and Harbor `0.25.x` task-generation platform — Phases 1–14 foundation, distributed worker orchestration, repository acquisition, isolated Docker execution, repository intelligence, AI gateway, autonomous feature discovery, novelty verification, anti-leakage specification generation, reference patch generation/verification, differential feature & regression test generation, Harbor `0.25.0` task packaging, and automated Harbor NOP & ORACLE validation implemented and verified.
+> Automated, repository-aware coding benchmark and Harbor `0.25.x` task-generation platform — Phases 1–17 implemented and verified (full 18-stage backend DAG from repository acquisition through Harbor NOP/ORACLE validation, Docker AST mutation testing, 7-dimension quality rubric, pairwise diversity verification, secret-scanned ZIP evidence bundling, REST APIs, durable SSE + Redis Pub/Sub, health endpoints, and Prometheus metrics).
 
 RepoTask Forge transforms an officially allowlisted target repository (`pallets/click`, `colinhacks/zod`, or `open-source-parsers/jsoncpp`) into five substantively different feature-development benchmark tasks without mutating or conflating the target benchmark repository with the Forge application codebase.
 
 ---
 
-## Current Implementation Status (Phases 0–14 Complete)
+## Current Implementation Status (Phases 0–17 Complete)
 
 - **Phase 0 — Verification & Baseline Selection:**
   - Verified benchmark baseline: `pallets/click` tag `8.5.1`, commit SHA `cf19179e8e2fd54c601378cec9e0d21bb12b6fb1` (recorded in [`docs/innodata/BASELINE_METADATA.json`](docs/innodata/BASELINE_METADATA.json)).
@@ -46,7 +46,13 @@ RepoTask Forge transforms an officially allowlisted target repository (`pallets/
   - `HarborPackager` (`backend/services/harbor_packager.py`) atomically emitting Harbor `0.25.0` schema `1.4` directories (`instruction.md`, `tomli_w` `task.toml`, digest-pinned non-root `environment/Dockerfile`, `solution/`, `tests/`), deterministic `.tar.gz` SHA-256 manifests, visibility separation checks, and live `harbor lint --json` + `Task.is_valid_dir()` validation.
 - **Phase 14 — Automated Harbor NOP & ORACLE Validation Engine (Stages 13–14):**
   - Real `harbor 0.25.0` CLI orchestration (`HarborValidator`, `HarborContainerCleanup`, `HarborValidationRepairService`, `backend/worker/stage_handlers_phase14.py`, Alembic `0005_phase14_validation_runs.py`) executing `harbor run -a nop -k 1 --no-delete -y` (`reward == 0.0`) and `harbor run -a oracle -k 1 --no-delete -y` (`reward == 1.0`), persisting trial logs prior to ownership-verified container cleanup, isolating Docker socket behind `harbor-docker-proxy` + `harbor-worker`, and running bounded ORACLE patch repair (`v2+`).
-- **Phases 15–19:** Mutation testing, pairwise diversity gating, evidence bundle export, frontend redesign, and final competition submission remain scheduled (`BLOCKED` honestly at Stage 15 `task_quality_assessment`).
+- **Phase 15 — Mutation Testing, Task Quality Rubric & Diversity Verification (Stages 15–16):**
+  - Patch-scoped AST `MutationTester` (`backend/services/quality/`) executing per-mutant `--network=none` Docker runs via `ExecutionRunner`, strict 7-state classification (`KILLED / (KILLED + SURVIVED)` excluding `INFRASTRUCTURE_ERROR`/`INVALID`, `NULL` on zero valid denominator), `QualityAssessor` 7-dimension rubric with fail-closed overrides, and multi-modal `DiversityVerifier` selecting 5 non-duplicate tasks.
+- **Phase 16 — Evidence Bundling, Secret Scanning & Reproducibility Export (Stages 17–18):**
+  - `EvidenceReporter` (`JOB_EVIDENCE.json`, `VALIDATION_REPORT.md`) validating complete provenance and artifact SHA-256 integrity, `SecretScanner` copy-only redaction & `THR-06` blocking, and `BundleExporter` emitting deterministic ZIP archives (`reviewer`/`public`/`internal`), `SHA256SUMS.json`, round-trip extraction verification, and immutable `EvidenceBundle` records.
+- **Phase 17 — API Surface, Durable SSE, Health & Prometheus Observability:**
+  - Modular FastAPI routers (`repo_routes.py`, `job_routes.py`, `task_routes.py`, `event_routes.py`, `health_routes.py`, `metrics_routes.py`), durable `JobEvent` + Redis Pub/Sub `Last-Event-ID` streaming, `/health/{live,ready,infrastructure}`, and bounded-cardinality `/metrics` (`prometheus-client==0.26.0`).
+- **Phases 18–19:** Frontend UI redesign (`frontend/`) and final competition submission assembly remain scheduled next.
 
 ---
 
