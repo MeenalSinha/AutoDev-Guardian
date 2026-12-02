@@ -1,0 +1,200 @@
+{
+  "audit_phase": "Phases 11-13 Comprehensive Independent Audit",
+  "audit_branch": "repotask-forge-phases-11-13-audit",
+  "base_commit_audited": "7d3201070820fcd18c2d557fccdd688e7e8228d0",
+  "alembic_head": "0004_phases_11_13_tasks",
+  "harbor_cli_version": "0.25.0",
+  "harbor_sdk_version": "0.25.0",
+  "python_version": "3.14.2",
+  "upstream_baseline_verified": {
+    "repository": "pallets/click",
+    "release": "8.5.1",
+    "tag_object_sha": "57292a92a56908efe3fd1e5bfaaea4a658181aa8",
+    "peeled_commit_sha": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1"
+  },
+  "suites": [
+    {
+      "name": "Phases 7-10 Revalidation (SQLite)",
+      "command": "python -m pytest backend/tests/test_phase7_repo_intelligence.py backend/tests/test_phase8_llm_gateway.py backend/tests/test_phase9_discovery.py backend/tests/test_phase9_novelty.py backend/tests/test_phase10_spec_linter.py backend/tests/test_phase10_spec_generator.py backend/tests/test_phase7_10_e2e_click.py backend/tests/test_phase7_10_stress_audit.py -k \"not postgresql\" -v --tb=short",
+      "collected": 23,
+      "passed": 22,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 1,
+      "duration_sec": 170.93,
+      "exit_code": 0,
+      "mode": "fixture_and_real_click_archive"
+    },
+    {
+      "name": "Phase 11 Focused Suite (PatchVerifier & PatchGenerator)",
+      "command": "python -m pytest backend/tests/test_phase11_patch_verifier.py backend/tests/test_phase11_patch_generator.py -v --tb=short",
+      "collected": 7,
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "duration_sec": 19.70,
+      "exit_code": 0,
+      "mode": "unit_and_git_cli"
+    },
+    {
+      "name": "Phase 12 Focused Suite (TestGenerator, RegressionSelector & DifferentialValidator)",
+      "command": "python -m pytest backend/tests/test_phase12_test_generator.py backend/tests/test_phase12_regression_and_differential.py -v --tb=short",
+      "collected": 5,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "duration_sec": 17.90,
+      "exit_code": 0,
+      "mode": "unit_and_mocked_runner"
+    },
+    {
+      "name": "Phase 13 Focused Suite (HarborPackager & Harbor 0.25.0 CLI/SDK)",
+      "command": "python -m pytest backend/tests/test_phase13_harbor_packager.py -v --tb=short",
+      "collected": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "duration_sec": 32.51,
+      "exit_code": 0,
+      "mode": "live_harbor_cli_and_sdk"
+    },
+    {
+      "name": "Phases 1-13 Full Backend Regression & Offline Suite",
+      "command": "python -m pytest backend/tests/test_phase1_foundation.py backend/tests/test_phase2_persistence.py backend/tests/test_phase3_security.py backend/tests/test_phase1_3_audit.py backend/tests/test_phase4_orchestration.py backend/tests/test_phase5_repo_acquisition.py backend/tests/test_phase7_repo_intelligence.py backend/tests/test_phase8_llm_gateway.py backend/tests/test_phase9_discovery.py backend/tests/test_phase9_novelty.py backend/tests/test_phase10_spec_linter.py backend/tests/test_phase10_spec_generator.py backend/tests/test_phase7_10_e2e_click.py backend/tests/test_phase7_10_stress_audit.py backend/tests/test_phase11_patch_verifier.py backend/tests/test_phase11_patch_generator.py backend/tests/test_phase12_test_generator.py backend/tests/test_phase12_regression_and_differential.py backend/tests/test_phase13_harbor_packager.py backend/tests/test_offline.py -v --tb=short",
+      "collected": 122,
+      "passed": 118,
+      "failed": 0,
+      "skipped": 4,
+      "deselected": 0,
+      "duration_sec": 438.43,
+      "exit_code": 0,
+      "mode": "sqlite_and_harbor_cli"
+    },
+    {
+      "name": "Phases 11-13 5-Task CI-Safe E2E (SQLite)",
+      "command": "python -m pytest backend/tests/test_phase11_13_e2e_click.py -k ci_safe -v --tb=short",
+      "collected": 3,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 2,
+      "duration_sec": 316.90,
+      "exit_code": 0,
+      "mode": "sqlite_and_harbor_cli"
+    },
+    {
+      "name": "Phase 6 Policy & Fail-Closed Execution Runner",
+      "command": "python -m pytest backend/tests/test_phase6_execution_runner.py -k \"not live_docker\" -v --tb=short",
+      "collected": 4,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 2,
+      "duration_sec": 7.03,
+      "exit_code": 0,
+      "mode": "unit_policy"
+    },
+    {
+      "name": "Authenticated API Suite (offline filter)",
+      "command": "python -m pytest backend/tests/test_api.py -k \"not test_real_pypi_fetch\" -v --tb=short",
+      "collected": 61,
+      "passed": 60,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 1,
+      "duration_sec": 41.20,
+      "exit_code": 0,
+      "mode": "sqlite_fastapi_testclient"
+    },
+    {
+      "name": "Live PostgreSQL 16 Migrations & Concurrent Audit",
+      "command": "python -m pytest backend/tests/test_phase2_persistence.py backend/tests/test_phase1_3_audit.py -k postgresql -v --tb=short",
+      "collected": 20,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 18,
+      "exit_code": 0,
+      "mode": "live_postgresql_16"
+    },
+    {
+      "name": "Live Redis 7, PostgreSQL 16 & Celery Worker E2E",
+      "command": "python -m pytest tests/test_phase4_orchestration.py -k live_redis -v --tb=short",
+      "collected": 7,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 6,
+      "duration_sec": 107.15,
+      "exit_code": 0,
+      "mode": "live_pg16_redis7_celery"
+    },
+    {
+      "name": "Live PostgreSQL 16 + Alembic 0003 Stages 1-8 E2E",
+      "command": "python -m pytest tests/test_phase7_10_e2e_click.py -k postgresql -v --tb=short",
+      "collected": 2,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 1,
+      "duration_sec": 24.86,
+      "exit_code": 0,
+      "mode": "live_postgresql_16"
+    },
+    {
+      "name": "Live PostgreSQL 16 + Alembic 0004 + Phases 11-13 5-Task E2E",
+      "command": "python -m pytest tests/test_phase11_13_e2e_click.py -k postgresql -v --tb=short",
+      "collected": 3,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 2,
+      "duration_sec": 316.53,
+      "exit_code": 0,
+      "mode": "live_postgresql_16_and_harbor_cli"
+    },
+    {
+      "name": "Real Click 8.5.1 Stages 1-12 Live Docker + Harbor Lint E2E (5 Tasks)",
+      "command": "python -m pytest backend/tests/test_phase11_13_e2e_click.py -k test_e2e_phases_1_to_12_real_click_docker_and_harbor_lint -v --tb=short",
+      "collected": 3,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 2,
+      "duration_sec": 1097.94,
+      "exit_code": 0,
+      "mode": "live_docker_and_harbor_cli"
+    },
+    {
+      "name": "Harbor Environment Dockerfile Real Docker Build & Non-Root Offline Smoke",
+      "command": "python scratch/verify_harbor_docker_build.py",
+      "image_digest": "sha256:4fdb461fa1ebc6d70130982e9f9faa0eed63163b1c25fe40c66e111eff3926d3",
+      "container_user": "rtf (10001:10001)",
+      "exit_code": 0,
+      "mode": "live_docker_build"
+    },
+    {
+      "name": "Frontend Vitest & Vite Production Build",
+      "command": "npm --prefix frontend test -- --run; npm --prefix frontend run build",
+      "vitest_files_passed": 2,
+      "vitest_tests_passed": 6,
+      "vite_modules_transformed": 639,
+      "exit_code": 0,
+      "mode": "frontend_ci"
+    },
+    {
+      "name": "Backend Static Compile & Bandit SAST (-ll)",
+      "command": "python -m compileall -q backend; python -m bandit -r backend/api backend/core backend/worker backend/services -ll",
+      "lines_scanned": 22246,
+      "high": 0,
+      "medium": 0,
+      "low": 59,
+      "files_skipped": 0,
+      "exit_code": 0,
+      "mode": "static_analysis"
+    }
+  ]
+}

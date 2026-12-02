@@ -10,6 +10,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.artifacts import ArtifactStore
@@ -131,6 +132,23 @@ class TestGenerator:
             )
         )
         return int(max_ver or 0) + 1
+
+    def _create_suite_with_retry(self, db: Session, *, patch_id: str, **kwargs: Any) -> TestSuite:
+        for _ in range(5):
+            version = self._next_suite_version(db, patch_id)
+            try:
+                with db.begin_nested():
+                    return TaskRepository.create_test_suite(
+                        db,
+                        patch_id=patch_id,
+                        version=version,
+                        **kwargs,
+                    )
+            except IntegrityError:
+                continue
+        raise TestGenerationError(
+            f"Unable to allocate unique TestSuite version for patch '{patch_id}' after concurrent retries."
+        )
 
     def _check_baseline_fail_and_collect(
         self,
@@ -366,6 +384,9 @@ class TestGenerator:
             payload: GeneratedFeatureTestPayload = llm_res.parsed  # type: ignore[assignment]
 
             safe_filename = _sanitize_test_filename(payload.test_file_name, slug_hint)
+            if (repo_path / "tests" / safe_filename).exists():
+                stem = safe_filename.removesuffix(".py")
+                safe_filename = f"{stem}_{cand_id[:6]}.py"
             test_rel_path = f"tests/{safe_filename}"
             norm_code = payload.test_code.replace("\r\n", "\n").replace("\r", "\n")
             if not norm_code.endswith("\n"):
@@ -434,10 +455,9 @@ class TestGenerator:
                     project_id=project_id,
                     job_id=job_id,
                 )
-                return TaskRepository.create_test_suite(
+                return self._create_suite_with_retry(
                     db,
                     patch_id=patch_id,
-                    version=self._next_suite_version(db, patch_id),
                     fail_to_pass_json=collected_nodeids,
                     pass_to_pass_json=[],
                     test_files_artifact_id=str(art.id),

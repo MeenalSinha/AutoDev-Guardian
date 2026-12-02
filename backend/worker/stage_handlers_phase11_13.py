@@ -68,10 +68,16 @@ def handle_reference_patch_generation(
     sel = _load_stage_metrics(ctx, "stable_commit_selection")
     intel_metrics = _load_stage_metrics(ctx, "repository_intelligence")
     repo_path = Path(acq["local_path"])
-    repo_slug = str(acq.get("repo_slug") or "pallets/click")
-    base_commit = str(sel["commit_sha"])
+    repo_slug = str(acq.get("slug") or acq.get("repo_slug") or "").strip()
+    base_commit = str(sel.get("commit_sha") or "").strip()
     snapshot_id = str(sel["snapshot_id"])
     index_id = str(intel_metrics["index_id"])
+    if not repo_slug or not base_commit:
+        return StageExecutionOutcome(
+            classification="FAILED",
+            retryable=False,
+            error_message="Missing verified repo_slug/slug or commit_sha from upstream Stages 1-3.",
+        )
 
     with ctx.session_factory() as db:
         proj = ProjectRepository.get(db, ctx.project_id)
@@ -242,9 +248,15 @@ def handle_feature_test_generation(
     acq = _load_stage_metrics(ctx, "repo_acquisition")
     sel = _load_stage_metrics(ctx, "stable_commit_selection")
     repo_path = Path(acq["local_path"])
-    repo_slug = str(acq.get("repo_slug") or "pallets/click")
-    base_commit = str(sel["commit_sha"])
+    repo_slug = str(acq.get("slug") or acq.get("repo_slug") or "").strip()
+    base_commit = str(sel.get("commit_sha") or "").strip()
     snapshot_id = str(sel["snapshot_id"])
+    if not repo_slug or not base_commit:
+        return StageExecutionOutcome(
+            classification="FAILED",
+            retryable=False,
+            error_message="Missing verified repo_slug/slug or commit_sha from upstream Stages 1-3.",
+        )
 
     with ctx.session_factory() as db:
         proj = ProjectRepository.get(db, ctx.project_id)
@@ -611,17 +623,35 @@ def handle_harbor_task_packaging(ctx: StageExecutionContext) -> StageExecutionOu
     acq = _load_stage_metrics(ctx, "repo_acquisition")
     sel = _load_stage_metrics(ctx, "stable_commit_selection")
     repo_path = Path(acq["local_path"])
-    repo_slug = str(acq.get("repo_slug") or "pallets/click")
-    base_commit = str(sel["commit_sha"])
+    repo_slug = str(acq.get("slug") or acq.get("repo_slug") or "").strip()
+    base_commit = str(sel.get("commit_sha") or "").strip()
+    if not repo_slug or not base_commit:
+        return StageExecutionOutcome(
+            classification="FAILED",
+            retryable=False,
+            error_message="Missing verified repo_slug or commit_sha from upstream Stages 1-3.",
+        )
 
     with ctx.session_factory() as db:
         proj = ProjectRepository.get(db, ctx.project_id)
         repo_row = RepositoryRegistry.get_by_slug(db, repo_slug)
-        license_spdx = str(getattr(repo_row, "license_spdx", "BSD-3-Clause") or "BSD-3-Clause")
+        if repo_row is None or not str(repo_row.license_spdx or "").strip():
+            return StageExecutionOutcome(
+                classification="FAILED",
+                retryable=False,
+                error_message=f"Verified repository license metadata missing for '{repo_slug}'.",
+            )
+        license_spdx = str(repo_row.license_spdx).strip()
         target_k = min(
             int(getattr(proj, "target_task_count", 5) or 5),
             int(ctx.settings.harbor_max_tasks_per_job),
         )
+        if target_k < 5:
+            return StageExecutionOutcome(
+                classification="FAILED",
+                retryable=False,
+                error_message=f"Competition mode requires at least 5 Harbor tasks per repository, got target={target_k}.",
+            )
         suites = [
             s
             for s in TaskRepository.list_test_suites_for_job(db, ctx.job_id)
@@ -723,6 +753,7 @@ def handle_harbor_task_packaging(ctx: StageExecutionContext) -> StageExecutionOu
                 job_id=ctx.job_id,
             )
             db.commit()
+            summary_art_id = str(summary_art.id)
     except HarborPackagingError as exc:
         return StageExecutionOutcome(
             classification="FAILED",
@@ -739,7 +770,7 @@ def handle_harbor_task_packaging(ctx: StageExecutionContext) -> StageExecutionOu
     metrics = {
         "total_packaged": len(packaged_tasks),
         "lint_passed_count": sum(1 for t in packaged_tasks if t["lint_passed"]),
-        "summary_artifact_id": str(summary_art.id),
+        "summary_artifact_id": summary_art_id,
     }
     ctx.log(
         f"Packaged and lint-validated {metrics['lint_passed_count']} Harbor {ctx.settings.harbor_schema_version} tasks.",
@@ -747,7 +778,7 @@ def handle_harbor_task_packaging(ctx: StageExecutionContext) -> StageExecutionOu
     )
     return StageExecutionOutcome(
         classification="SUCCESS",
-        output_artifact_id=str(summary_art.id),
+        output_artifact_id=summary_art_id,
         metrics=metrics,
     )
 

@@ -263,3 +263,71 @@ def test_patch_verifier_propagates_docker_syntax_and_infra_errors(tmp_path: Path
     )
     assert res_infra.passed is False
     assert res_infra.infrastructure_error is True
+
+
+def test_patch_verifier_audit_hardening_modes_renames_duplicates_and_sha(tmp_path: Path, settings):
+    from services.offline_policy import ASTPolicyChecker
+
+    # Case-insensitive forbidden prefix & UNC path
+    for bad_path in ("TESTS/test_sneak.py", ".GIT/config", "//server/share/x.py", "C:/abs/x.py"):
+        diff = f"diff --git a/{bad_path} b/{bad_path}\n--- a/{bad_path}\n+++ b/{bad_path}\n@@ -1 +1 @@\n-a\n+b\n"
+        _, _, _, errs = parse_and_check_unified_diff(diff, settings=settings)
+        assert errs, f"Expected rejection for {bad_path}"
+
+    # Executable mode 100755 & rename/copy & duplicate file section
+    exec_diff = (
+        "diff --git a/src/pkg/run.py b/src/pkg/run.py\n"
+        "new file mode 100755\n"
+        "--- /dev/null\n"
+        "+++ b/src/pkg/run.py\n"
+        "@@ -0,0 +1 @@\n+x = 1\n"
+    )
+    _, _, _, errs_exec = parse_and_check_unified_diff(exec_diff, settings=settings)
+    assert any("mode" in e.lower() for e in errs_exec)
+
+    rename_diff = (
+        "diff --git a/src/pkg/a.py b/src/pkg/b.py\n"
+        "rename from src/pkg/a.py\n"
+        "rename to src/pkg/b.py\n"
+        "--- a/src/pkg/a.py\n"
+        "+++ b/src/pkg/b.py\n"
+        "@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+    )
+    _, _, _, errs_ren = parse_and_check_unified_diff(rename_diff, settings=settings)
+    assert any("rename" in e.lower() for e in errs_ren)
+
+    dup_diff = (
+        "diff --git a/src/pkg/__init__.py b/src/pkg/__init__.py\n"
+        "--- a/src/pkg/__init__.py\n"
+        "+++ b/src/pkg/__init__.py\n"
+        "@@ -1 +1 @@\n-a\n+b\n"
+        "diff --git a/src/pkg/__init__.py b/src/pkg/__init__.py\n"
+        "--- a/src/pkg/__init__.py\n"
+        "+++ b/src/pkg/__init__.py\n"
+        "@@ -1 +1 @@\n-b\n+c\n"
+    )
+    _, _, _, errs_dup = parse_and_check_unified_diff(dup_diff, settings=settings)
+    assert any("duplicate" in e.lower() for e in errs_dup)
+
+    # Reject short/invalid base_commit SHA without mutating repo
+    repo, sha = _make_sample_git_repo(tmp_path)
+    verifier = PatchVerifier(settings=settings)
+    bad_sha_res = verifier.verify_patch(
+        diff_text="diff --git a/src/pkg/__init__.py b/src/pkg/__init__.py\n--- a/src/pkg/__init__.py\n+++ b/src/pkg/__init__.py\n@@ -1 +1 @@\n-a\n+b\n",
+        repo_path=repo,
+        base_commit="HEAD",
+        verify_in_docker=False,
+    )
+    assert bad_sha_res.passed is False
+    assert any("base_commit" in e for e in bad_sha_res.errors)
+    assert _git(["status", "--porcelain"], repo) == ""
+
+    # ASTPolicyChecker catches async tautologies & getattr obfuscation
+    checker = ASTPolicyChecker(require_test_functions=True, min_test_functions=1)
+    ast_res = checker.check_source(
+        "async def test_bad():\n    assert not False\n\ndef sneaky():\n    return getattr(__builtins__, 'eval')('1+1')\n"
+    )
+    codes = {v.code for v in ast_res.violations}
+    assert "tautological_test" in codes
+    assert "forbidden_call" in codes
+

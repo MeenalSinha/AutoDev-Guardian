@@ -362,3 +362,88 @@ def test_regression_selector_differential_validator_and_api(tmp_path: Path, env_
     r2 = client.get(f"/api/jobs/{job_id}/test-suites/{suite_id}", headers=headers)
     assert r2.status_code == 200
     assert "/logs/verifier/reward.txt" in r2.json()["test_sh"]
+
+
+def test_differential_reward_partial_regression_failure_and_crash_null(tmp_path: Path, env_db):
+    cfg = env_db
+    repo_path, sha = _seed_sample_repo(tmp_path)
+
+    class _ScenarioRunner:
+        def __init__(self, mode: str):
+            self.mode = mode
+
+        def run_command(self, **kwargs):
+            junit = (kwargs.get("copy_out_relpaths") or [""])[0]
+            if self.mode == "crash" and junit == ".rtf_o_f2p.xml":
+                return (
+                    ContainerExecutionResult(
+                        classification="TIMEOUT",
+                        exit_code=124,
+                        stdout="",
+                        stderr="timed out",
+                        duration_sec=1.0,
+                    ),
+                    {},
+                )
+            if junit == ".rtf_b_f2p.xml":
+                xml = b'<testsuite tests="2" failures="2" errors="0"><testcase name="a"><failure/></testcase><testcase name="b"><failure/></testcase></testsuite>'
+            elif junit in (".rtf_b_p2p.xml", ".rtf_o_p2p.xml"):
+                if self.mode == "reg_fail" and junit == ".rtf_o_p2p.xml":
+                    xml = b'<testsuite tests="2" failures="1" errors="0"><testcase name="r1"><failure/></testcase><testcase name="r2"/></testsuite>'
+                else:
+                    xml = b'<testsuite tests="2" failures="0" errors="0"><testcase name="r1"/><testcase name="r2"/></testsuite>'
+            else:
+                if self.mode == "partial":
+                    xml = b'<testsuite tests="2" failures="1" errors="0"><testcase name="a"/><testcase name="b"><failure/></testcase></testsuite>'
+                else:
+                    xml = b'<testsuite tests="2" failures="0" errors="0"><testcase name="a"/><testcase name="b"/></testsuite>'
+            return (
+                ContainerExecutionResult(
+                    classification="SUCCESS",
+                    exit_code=0,
+                    stdout="",
+                    stderr="",
+                    duration_sec=0.05,
+                ),
+                {junit: xml},
+            )
+
+    # Partial feature pass -> oracle_reward == 0.5 and validation fails
+    partial_res = DifferentialValidator(settings=cfg, execution_runner=_ScenarioRunner("partial")).validate_differential(
+        repo_path=repo_path,
+        base_commit=sha,
+        diff_text="diff --git a/src/mini/core.py b/src/mini/core.py\n--- a/src/mini/core.py\n+++ b/src/mini/core.py\n@@ -1,2 +1,4 @@\n def echo(val: str) -> str:\n     return val\n+def shout(val: str) -> str:\n+    return val.upper()\n",
+        test_files={"tests/test_shout.py": "def test_a(): pass\ndef test_b(): pass\n"},
+        fail_to_pass=["tests/test_shout.py::test_a", "tests/test_shout.py::test_b"],
+        pass_to_pass=["tests/test_core.py::test_core_0", "tests/test_core.py::test_core_1"],
+    )
+    assert partial_res.passed is False
+    assert partial_res.nop_reward == 0.0
+    assert partial_res.oracle_reward == 0.5
+    assert partial_res.to_dict()["validation_mode"] == {"baseline": "NOP_EQUIVALENT", "patched": "ORACLE_EQUIVALENT"}
+
+    # Regression failure -> oracle_reward == 0.0 even when feature tests pass
+    reg_fail_res = DifferentialValidator(settings=cfg, execution_runner=_ScenarioRunner("reg_fail")).validate_differential(
+        repo_path=repo_path,
+        base_commit=sha,
+        diff_text="diff --git a/src/mini/core.py b/src/mini/core.py\n--- a/src/mini/core.py\n+++ b/src/mini/core.py\n@@ -1,2 +1,4 @@\n def echo(val: str) -> str:\n     return val\n+def shout(val: str) -> str:\n+    return val.upper()\n",
+        test_files={"tests/test_shout.py": "def test_a(): pass\ndef test_b(): pass\n"},
+        fail_to_pass=["tests/test_shout.py::test_a", "tests/test_shout.py::test_b"],
+        pass_to_pass=["tests/test_core.py::test_core_0", "tests/test_core.py::test_core_1"],
+    )
+    assert reg_fail_res.passed is False
+    assert reg_fail_res.oracle_reward == 0.0
+
+    # Timeout/crash -> oracle_reward is None (null), never fabricated 0.0
+    crash_res = DifferentialValidator(settings=cfg, execution_runner=_ScenarioRunner("crash")).validate_differential(
+        repo_path=repo_path,
+        base_commit=sha,
+        diff_text="diff --git a/src/mini/core.py b/src/mini/core.py\n--- a/src/mini/core.py\n+++ b/src/mini/core.py\n@@ -1,2 +1,4 @@\n def echo(val: str) -> str:\n     return val\n+def shout(val: str) -> str:\n+    return val.upper()\n",
+        test_files={"tests/test_shout.py": "def test_a(): pass\ndef test_b(): pass\n"},
+        fail_to_pass=["tests/test_shout.py::test_a", "tests/test_shout.py::test_b"],
+        pass_to_pass=["tests/test_core.py::test_core_0", "tests/test_core.py::test_core_1"],
+    )
+    assert crash_res.passed is False
+    assert crash_res.patched_f2p.status == "crashed"
+    assert crash_res.oracle_reward is None
+

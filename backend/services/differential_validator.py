@@ -32,7 +32,7 @@ class DifferentialRunMetrics:
     skipped: int
     total: int
     execution_run_id: Optional[str] = None
-    reward_computed: int = 0
+    reward_computed: Optional[float] = 0.0
     raw_summary: dict[str, Any] = field(default_factory=dict)
 
 
@@ -43,21 +43,29 @@ class DifferentialValidationResult:
     baseline_p2p: DifferentialRunMetrics
     patched_f2p: DifferentialRunMetrics
     patched_p2p: DifferentialRunMetrics
-    nop_reward: int
-    oracle_reward: int
+    nop_reward: Optional[float]
+    oracle_reward: Optional[float]
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "passed": self.passed,
+            "validation_mode": {
+                "baseline": "NOP_EQUIVALENT",
+                "patched": "ORACLE_EQUIVALENT",
+            },
             "nop_reward": self.nop_reward,
             "oracle_reward": self.oracle_reward,
+            "nop_equivalent_reward": self.nop_reward,
+            "oracle_equivalent_reward": self.oracle_reward,
             "errors": list(self.errors),
             "baseline": {
+                "label": "NOP_EQUIVALENT",
                 "fail_to_pass": self.baseline_f2p.__dict__,
                 "pass_to_pass": self.baseline_p2p.__dict__,
             },
             "patched": {
+                "label": "ORACLE_EQUIVALENT",
                 "fail_to_pass": self.patched_f2p.__dict__,
                 "pass_to_pass": self.patched_p2p.__dict__,
             },
@@ -105,32 +113,69 @@ def render_harbor_test_sh(
         "",
         "F2P_RC=0",
         "P2P_RC=0",
+        "rm -f /tmp/rtf_f2p.xml /tmp/rtf_p2p.xml /logs/verifier/reward.txt",
         "",
         "set +e",
     ]
     if f2p_targets:
-        lines.append(f"pytest -q --basetemp=/tmp/rtf_f2p {f2p_args}")
+        lines.append(f"pytest -q --basetemp=/tmp/rtf_f2p --junitxml=/tmp/rtf_f2p.xml {f2p_args}")
         lines.append("F2P_RC=$?")
     else:
-        lines.append("F2P_RC=1")
+        lines.append("F2P_RC=2")
 
     if p2p_targets:
-        lines.append(f"pytest -q --basetemp=/tmp/rtf_p2p {p2p_args}")
+        lines.append(f"pytest -q --basetemp=/tmp/rtf_p2p --junitxml=/tmp/rtf_p2p.xml {p2p_args}")
         lines.append("P2P_RC=$?")
 
+    has_p2p = "1" if p2p_targets else "0"
     lines.extend(
         [
             "set -e",
             "",
-            'if [ "${F2P_RC}" -eq 0 ] && [ "${P2P_RC}" -eq 0 ]; then',
-            "  REWARD=1",
-            "else",
-            "  REWARD=0",
-            "fi",
-            "",
-            'printf "%s\\n" "${REWARD}" > /logs/verifier/reward.txt',
-            'printf "{\\"reward\\": %s}\\n" "${REWARD}" > /logs/verifier/reward.json',
-            'printf "{\\"reward\\": %s, \\"f2p_exit_code\\": %s, \\"p2p_exit_code\\": %s}\\n" "${REWARD}" "${F2P_RC}" "${P2P_RC}" > /logs/verifier/verifier_details.json',
+            f'F2P_RC="${{F2P_RC}}" P2P_RC="${{P2P_RC}}" HAS_P2P="{has_p2p}" python - <<\'PY\'',
+            "import json, os, xml.etree.ElementTree as ET",
+            "from pathlib import Path",
+            "f2p_rc = int(os.environ['F2P_RC'])",
+            "p2p_rc = int(os.environ['P2P_RC'])",
+            "has_p2p = os.environ['HAS_P2P'] == '1'",
+            "def _parse(path):",
+            "    p = Path(path)",
+            "    if not p.is_file():",
+            "        return None",
+            "    try:",
+            "        root = ET.fromstring(p.read_text(encoding='utf-8', errors='replace'))",
+            "    except ET.ParseError:",
+            "        return None",
+            "    suites = [root] if root.tag == 'testsuite' else root.findall('.//testsuite')",
+            "    if not suites:",
+            "        return None",
+            "    total = sum(int(s.attrib.get('tests', 0)) for s in suites)",
+            "    failed = sum(int(s.attrib.get('failures', 0)) for s in suites)",
+            "    errors = sum(int(s.attrib.get('errors', 0)) for s in suites)",
+            "    skipped = sum(int(s.attrib.get('skipped', 0)) for s in suites)",
+            "    passed = max(0, total - failed - errors - skipped)",
+            "    return total, passed, failed, errors",
+            "f2p = _parse('/tmp/rtf_f2p.xml')",
+            "p2p = _parse('/tmp/rtf_p2p.xml') if has_p2p else (0, 0, 0, 0)",
+            "crashed = (",
+            "    f2p_rc >= 2 or (has_p2p and p2p_rc >= 2) or f2p is None or p2p is None",
+            "    or f2p[0] == 0 or (has_p2p and p2p[0] == 0)",
+            "    or (f2p[3] > 0 and f2p[1] == 0 and f2p[2] == 0)",
+            ")",
+            "if crashed:",
+            "    reward = None",
+            "elif has_p2p and (p2p[2] > 0 or p2p[3] > 0):",
+            "    reward = 0.0",
+            "else:",
+            "    reward = round(f2p[1] / f2p[0], 6)",
+            "if reward is not None:",
+            "    Path('/logs/verifier/reward.txt').write_text(f'{reward}\\n', encoding='utf-8')",
+            "Path('/logs/verifier/reward.json').write_text(json.dumps({'reward': reward}) + '\\n', encoding='utf-8')",
+            "Path('/logs/verifier/verifier_details.json').write_text(",
+            "    json.dumps({'reward': reward, 'f2p_exit_code': f2p_rc, 'p2p_exit_code': p2p_rc, 'crashed': crashed}) + '\\n',",
+            "    encoding='utf-8',",
+            ")",
+            "PY",
             "exit 0",
             "",
         ]
@@ -234,17 +279,39 @@ class DifferentialValidator:
             )
         xml_bytes = copied.get(junit_name, b"")
         counts = parse_pytest_junit_xml(xml_bytes.decode("utf-8", errors="replace"))
-        if counts is None:
+        if counts is None and run_res.classification == "SUCCESS":
             counts = parse_pytest_summary_line(run_res.stdout)
+        if (
+            counts is None
+            or run_res.classification != "SUCCESS"
+            or counts.total_collected == 0
+            or (counts.errors > 0 and counts.passed == 0 and counts.failed == 0)
+        ):
+            return DifferentialRunMetrics(
+                status="crashed",
+                passed=counts.passed if counts else 0,
+                failed=counts.failed if counts else 0,
+                errors=counts.errors if counts else 1,
+                skipped=counts.skipped if counts else 0,
+                total=counts.total_collected if counts else 0,
+                execution_run_id=run_res.execution_run_id,
+                reward_computed=None,
+                raw_summary={
+                    "classification": run_res.classification,
+                    "stdout": run_res.stdout[-1500:],
+                    "stderr": run_res.stderr[-1500:],
+                },
+            )
+        passed_all = counts.failed == 0 and counts.errors == 0 and counts.total_collected > 0
         return DifferentialRunMetrics(
-            status="passed" if (counts.failed == 0 and counts.errors == 0 and counts.total_collected > 0) else "failed",
+            status="passed" if passed_all else "failed",
             passed=counts.passed,
             failed=counts.failed,
             errors=counts.errors,
             skipped=counts.skipped,
             total=counts.total_collected,
             execution_run_id=run_res.execution_run_id,
-            reward_computed=1 if (counts.failed == 0 and counts.errors == 0 and counts.total_collected > 0) else 0,
+            reward_computed=round(counts.passed / counts.total_collected, 6),
             raw_summary={
                 "classification": run_res.classification,
                 "stdout": run_res.stdout[-1500:],
@@ -378,12 +445,21 @@ class DifferentialValidator:
                     f"ORACLE patched regression check failed: pass={o_p2p.passed}, fail={o_p2p.failed}, err={o_p2p.errors}."
                 )
 
-            nop_reward = 1 if (b_f2p.reward_computed == 1 and b_p2p.reward_computed == 1) else 0
-            oracle_reward = 1 if (o_f2p.reward_computed == 1 and o_p2p.reward_computed == 1) else 0
-            if nop_reward != 0:
-                errors.append("Expected simulated NOP reward == 0, got 1.")
-            if oracle_reward != 1:
-                errors.append("Expected simulated ORACLE reward == 1, got 0.")
+            def _combine_reward(f2p: DifferentialRunMetrics, p2p: DifferentialRunMetrics) -> Optional[float]:
+                if f2p.status == "crashed" or f2p.reward_computed is None:
+                    return None
+                if pass_to_pass and (p2p.status == "crashed" or p2p.reward_computed is None):
+                    return None
+                if pass_to_pass and (p2p.failed > 0 or p2p.errors > 0):
+                    return 0.0
+                return float(f2p.reward_computed)
+
+            nop_reward = _combine_reward(b_f2p, b_p2p)
+            oracle_reward = _combine_reward(o_f2p, o_p2p)
+            if nop_reward != 0.0:
+                errors.append(f"Expected NOP_EQUIVALENT reward == 0.0, got {nop_reward}.")
+            if oracle_reward != 1.0:
+                errors.append(f"Expected ORACLE_EQUIVALENT reward == 1.0, got {oracle_reward}.")
 
             return DifferentialValidationResult(
                 passed=(len(errors) == 0),
