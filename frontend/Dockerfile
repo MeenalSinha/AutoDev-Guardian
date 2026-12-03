@@ -2,12 +2,11 @@ FROM node:20-alpine AS build
 
 WORKDIR /app
 
-# Accept build arg
-ARG VITE_API_URL=http://localhost:8000/api
+ARG VITE_API_URL=/api
 ENV VITE_API_URL=$VITE_API_URL
 
-COPY package.json ./
-RUN npm install --legacy-peer-deps
+COPY package.json package-lock.json ./
+RUN npm ci
 
 COPY . .
 RUN npm run build
@@ -17,5 +16,5 @@ COPY --from=build /app/build /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
-  CMD curl -f http://localhost/ || exit 1
+  CMD wget -qO- http://127.0.0.1/nginx-health >/dev/null 2>&1 || exit 1
 CMD ["nginx", "-g", "daemon off;"]
