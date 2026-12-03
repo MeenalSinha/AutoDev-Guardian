@@ -55,6 +55,21 @@ describe('apiClient & forgeApi', () => {
     expect(global.fetch.mock.calls[0][0]).toContain('/jobs/job-1/harbor-tasks/task-1/validate');
   });
 
+  it('formats FastAPI 422 validation error arrays into readable messages', async () => {
+    global.fetch.mockResolvedValue({
+      ok: false,
+      status: 422,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        detail: [{ loc: ['body', 'username'], msg: 'String should have at least 3 characters' }],
+      }),
+    });
+
+    await expect(apiRequest('/auth/register', { method: 'POST', body: '{}' })).rejects.toThrow(
+      'username: String should have at least 3 characters'
+    );
+  });
+
   it('parses SSE frames and heartbeats cleanly', () => {
     const frames = [];
     const leftover = parseSseChunk(
