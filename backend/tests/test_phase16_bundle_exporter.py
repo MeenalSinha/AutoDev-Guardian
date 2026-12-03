@@ -116,3 +116,29 @@ def test_bundle_exporter_rejects_path_traversal_and_size_limits(tmp_path: Path) 
     finally:
         dispose_database()
         reset_settings_cache()
+
+
+def test_bundle_exporter_deterministic_identical_archives(tmp_path: Path) -> None:
+    cfg = load_settings(
+        overrides={
+            "app_env": "test",
+            "database_url": f"sqlite:///{(tmp_path / 'p16_det.db').as_posix()}",
+            "data_root": (tmp_path / "data").as_posix(),
+            "jwt_secret_key": "p16-det-jwt-secret-key-at-least-32chars!",
+        }
+    )
+    configure_database(cfg)
+    create_tables()
+    try:
+        job_id = seed_complete_validated_job(cfg, inject_secret_in_log=False)
+        exporter = BundleExporter(settings=cfg)
+        with get_db() as db:
+            first = exporter.export_job_bundle(db, job_id=job_id, export_profile="reviewer")
+            second = exporter.export_job_bundle(db, job_id=job_id, export_profile="reviewer")
+            db.commit()
+            assert first.archive_sha256 == second.archive_sha256
+            assert first.archive_size_bytes == second.archive_size_bytes
+            assert first.export_zip_path.read_bytes() == second.export_zip_path.read_bytes()
+    finally:
+        dispose_database()
+        reset_settings_cache()
