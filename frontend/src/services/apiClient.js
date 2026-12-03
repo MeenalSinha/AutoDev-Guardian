@@ -35,6 +35,18 @@ export class ApiError extends Error {
 function parseErrorDetail(payload, status) {
   if (!payload) return `HTTP ${status}`;
   if (typeof payload.detail === 'string') return payload.detail;
+  if (Array.isArray(payload.detail)) {
+    return payload.detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        const field = Array.isArray(item?.loc)
+          ? item.loc.filter((p) => p !== 'body').join('.')
+          : '';
+        const msg = item?.msg || JSON.stringify(item);
+        return field ? `${field}: ${msg}` : msg;
+      })
+      .join('; ');
+  }
   if (payload.detail && typeof payload.detail === 'object') {
     return payload.detail.detail || payload.detail.message || JSON.stringify(payload.detail);
   }

@@ -157,7 +157,7 @@ export default function LoginPage() {
                 </button>
               </div>
               {tab === 'register' && (
-                <span className="form-hint">Minimum 8 characters; alphanumeric/underscore username.</span>
+                <span className="form-hint">Username: 3–32 alphanumeric/underscore chars. Password: min 8 chars.</span>
               )}
             </div>
 
