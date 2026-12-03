@@ -1,0 +1,89 @@
+{
+  "audit_branch": "repotask-forge-phases-14-17-audit",
+  "base_commit": "e43082af782be8ffd15075eb46e38f1634393173",
+  "audit_date": "2026-12-03",
+  "environment": {
+    "os": "Windows 11",
+    "python": "3.14.2",
+    "harbor_cli": "0.25.0",
+    "docker_service_status": "Stopped (com.docker.service)"
+  },
+  "suites": {
+    "phase14_unit_persistence_cleanup_repair": {
+      "command": "python -m pytest backend/tests/test_phase14_harbor_result_parser.py backend/tests/test_phase14_harbor_commands.py backend/tests/test_phase14_validation_persistence.py backend/tests/test_phase14_container_cleanup.py backend/tests/test_phase14_repair.py -v --tb=short",
+      "passed": 20,
+      "failed": 0,
+      "skipped": 0,
+      "duration_sec": 29.50
+    },
+    "phase14_live_docker_harbor": {
+      "files": [
+        "backend/tests/test_phase14_harbor_validation.py",
+        "backend/tests/test_phase14_e2e_five_tasks.py"
+      ],
+      "status": "BLOCKED",
+      "reason": "com.docker.service Stopped on Windows host"
+    },
+    "phase15_mutation_non_docker": {
+      "command": "python -m pytest backend/tests/test_phase15_mutation_tester.py -k \"not real_docker\" -v --tb=short",
+      "passed": 2,
+      "deselected": 1,
+      "failed": 0,
+      "duration_sec": 2.07
+    },
+    "phase15_quality_diversity_e2e": {
+      "command": "python -m pytest backend/tests/test_phase15_quality_assessor.py backend/tests/test_phase15_diversity_verifier.py backend/tests/test_phase15_e2e_quality.py -v --tb=short",
+      "passed": 3,
+      "failed": 0,
+      "duration_sec": 108.55
+    },
+    "phase16_secret_scanner": {
+      "passed": 1,
+      "failed": 0,
+      "duration_sec": 0.40
+    },
+    "phase16_reporter_and_exporter_after_fix": {
+      "command": "python -m pytest backend/tests/test_phase16_evidence_reporter.py backend/tests/test_phase16_bundle_exporter.py -v --tb=short",
+      "passed": 4,
+      "failed": 0,
+      "duration_sec": 21.98
+    },
+    "phase16_e2e_export": {
+      "passed": 1,
+      "failed": 0,
+      "duration_sec": 40.93
+    },
+    "phase17_all_8_suites": {
+      "passed": 8,
+      "failed": 0,
+      "suites": [
+        "test_phase17_health.py",
+        "test_phase17_job_api.py",
+        "test_phase17_metrics.py",
+        "test_phase17_openapi.py",
+        "test_phase17_repo_api.py",
+        "test_phase17_security.py",
+        "test_phase17_sse.py",
+        "test_phase17_task_api.py"
+      ]
+    },
+    "phase15_17_combined_e2e_click": {
+      "passed": 0,
+      "skipped": 1,
+      "reason": "Docker Engine unavailable"
+    },
+    "phases_1_13_non_docker_regression": {
+      "passed": 74,
+      "skipped": 2,
+      "deselected": 2,
+      "failed": 0,
+      "duration_sec": 326.21
+    },
+    "static_and_frontend": {
+      "compileall": "passed (exit 0)",
+      "bandit_ll": "passed (exit 0, 0 Medium/High findings)",
+      "frontend_vitest": "6 passed (2 test files)",
+      "frontend_vite_build": "passed (4.68s)"
+    }
+  }
+}

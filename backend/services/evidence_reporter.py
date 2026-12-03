@@ -637,10 +637,17 @@ class EvidenceReporter:
                 "INCOMPLETE_DIAGNOSTIC: generated for diagnostic inspection only; incomplete causal chain."
             )
 
+        ts_source = job.finished_at or job.updated_at or job.created_at
+        if ts_source is not None:
+            ts_norm = ts_source if ts_source.tzinfo else ts_source.replace(tzinfo=timezone.utc)
+            deterministic_ts = ts_norm.isoformat()
+        else:
+            deterministic_ts = datetime.now(timezone.utc).isoformat()
+
         doc = JobEvidenceDocument(
             schema_version=self.settings.evidence_schema_version,
             exporter_version=self.settings.evidence_exporter_version,
-            generated_at=datetime.now(timezone.utc).isoformat(),
+            generated_at=deterministic_ts,
             evidence_status=ev_status,
             export_profile=profile,
             project_id=str(project.id),
